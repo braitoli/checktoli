@@ -9,9 +9,29 @@ pub struct Out {
     pub stdout: String,
 }
 
+/// Tiến trình này có đang chạy qua Rosetta không.
+fn translated() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let mut v: i32 = 0;
+        let mut len = size_of::<i32>();
+        let r = unsafe { libc::sysctlbyname(c"sysctl.proc_translated".as_ptr(), &mut v as *mut _ as _, &mut len, std::ptr::null_mut(), 0) };
+        r == 0 && v == 1
+    })
+}
+
 /// `None` nếu lệnh không chạy được hoặc quá giờ. Không bao giờ coi là "đạt".
 pub fn run(cmd: &str, args: &[&str], secs: u64) -> Option<Out> {
-    let mut child = Command::new(cmd)
+    // Chạy qua Rosetta thì công cụ hệ thống con cũng bị dịch và báo sai máy
+    // (dòng máy "Mac", không có tên chip): ép chúng chạy đúng kiến trúc thật.
+    let mut command = if translated() {
+        let mut c = Command::new("/usr/bin/arch");
+        c.arg("-arm64").arg(cmd);
+        c
+    } else {
+        Command::new(cmd)
+    };
+    let mut child = command
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())

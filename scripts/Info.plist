@@ -2,13 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.braitoli.kiemtramac</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleName</key><string>KiemTraMac</string>
   <key>CFBundleDisplayName</key><string>Kiểm tra Mac cũ</string>
   <key>CFBundleExecutable</key><string>kiemtramac</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2.2</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>Xem hình trực tiếp để kiểm tra camera. Không lưu, không gửi đi.</string>
   <key>NSMicrophoneUsageDescription</key><string>Thu thử 3 giây để kiểm tra micro. Không lưu, không gửi đi.</string>

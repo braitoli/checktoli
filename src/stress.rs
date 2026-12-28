@@ -1,6 +1,7 @@
 //! Tải CPU/GPU, kiểm tra RAM, đo tốc độ SSD. Mọi vòng lặp đều dừng được bằng cờ `cancel`.
 use crate::iokit::Smc;
 use crate::model::{item, Item, Status::*};
+use crate::models::Caps;
 use crate::sys;
 use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
@@ -73,7 +74,9 @@ fn gpu_burn(stop: Arc<AtomicBool>, rounds: Arc<AtomicU64>) -> Result<(u64, u64),
             let enc = cmd.new_compute_command_encoder();
             enc.set_compute_pipeline_state(&pipe);
             enc.set_buffer(0, Some(&buf), 0);
-            enc.dispatch_threads(metal::MTLSize::new(GPU_N, 1, 1), metal::MTLSize::new(pipe.max_total_threads_per_threadgroup(), 1, 1));
+            // Nhóm đều nhau: GPU Intel đời cũ không nhận nhóm lẻ (dispatch_threads).
+            let width = pipe.thread_execution_width().max(1);
+            enc.dispatch_thread_groups(metal::MTLSize::new(GPU_N / width, 1, 1), metal::MTLSize::new(width, 1, 1));
             enc.end_encoding();
             cmd.commit();
             cmd.wait_until_completed();
@@ -91,12 +94,14 @@ fn gpu_burn(stop: Arc<AtomicBool>, rounds: Arc<AtomicU64>) -> Result<(u64, u64),
     Ok((n, bad))
 }
 
-pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, fanless: bool) -> Vec<Item> {
+pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, caps: &Caps) -> Vec<Item> {
+    let fanless = !caps.fans && !caps.family.is_empty();
     let smc = Smc::open();
     let keys = smc.as_ref().map(|s| s.temp_keys()).unwrap_or_default();
     let fans = || smc.as_ref().map(|s| s.fans()).unwrap_or_default();
     let temp = || smc.as_ref().and_then(|s| s.max_temp(&keys));
-    let fan_idle = fans().first().copied();
+    let fastest = || fans().into_iter().reduce(f32::max);
+    let fan_idle = fastest();
     let temp_idle = temp();
     let cores = std::thread::available_parallelism().map_or(8, |n| n.get());
 
@@ -140,7 +145,7 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, fanless: bool) -> Vec<Item> {
         cpu_rates.push((d - last) as f64 / secs);
         gpu_rates.push((g - gpu_last) as f64 / secs);
         (last, gpu_last) = (d, g);
-        let (t, f, st) = (temp(), fans().first().copied(), thermal_state());
+        let (t, f, st) = (temp(), fastest(), thermal_state());
         tmax = tmax.max_by_opt(t);
         fmax = fmax.max_by_opt(f);
         state_max = state_max.max(st);
@@ -162,14 +167,18 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, fanless: bool) -> Vec<Item> {
 
     let mut v = Vec::new();
     let errs = errors.load(Relaxed);
+    // Intel có turbo ngắn rồi mới về mức bền: bỏ phút đầu trước khi so.
+    let warm = if caps.apple_silicon { 0 } else { (60.0 / step.as_secs_f64()) as usize };
+    let after = |r: &[f64]| r[warm.min(r.len())..].to_vec();
+    let (cpu_rates, gpu_rates) = (after(&cpu_rates), after(&gpu_rates));
     let drop = throttle_drop(&cpu_rates);
-    let limit = if fanless { 0.45 } else { 0.15 };
+    let limit = if fanless { 0.45 } else if caps.apple_silicon { 0.15 } else { 0.25 };
     let note = format!(
-        "Chạy {:.0} giây trên {cores} nhân. Cảm biến nóng nhất: {} → {} (hotspot trên chip Apple có thể quá 100°C khi tải nặng). Mức nhiệt macOS cao nhất {state_max}/3 (0 bình thường).{}",
+        "Chạy {:.0} giây trên {cores} luồng. Cảm biến nóng nhất: {} → {} (chip có thể gần hoặc quá 100°C khi tải nặng). Mức nhiệt macOS cao nhất {state_max}/3 (0 bình thường).{}",
         ran,
         temp_idle.map_or("?".into(), |t| format!("{t:.0}°C")),
         tmax.map_or("?".into(), |t| format!("{t:.0}°C")),
-        if fanless { " MacBook Air không quạt nên giảm tốc khi nóng là bình thường." } else { "" },
+        if fanless { " Máy không quạt nên giảm tốc khi nóng là bình thường." } else { "" },
     );
     let short = ran < 300.0;
     v.push(if errs > 0 {
@@ -193,7 +202,7 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, fanless: bool) -> Vec<Item> {
     });
     let fan_count = smc.as_ref().and_then(|s| s.value("FNum"));
     v.push(match (fanless, fan_count, fmax) {
-        (true, _, _) => item(G, "fan", "Quạt", Na, "MacBook Air không có quạt", ""),
+        (true, _, _) => item(G, "fan", "Quạt", Na, "đời máy này không có quạt", ""),
         (false, Some(n), Some(f)) if n >= 1.0 => {
             let rest = fan_idle.map_or("?".into(), |f| format!("{f:.0}"));
             let val = format!("lúc đầu {rest} → cao nhất {f:.0} vòng/phút");
@@ -303,16 +312,32 @@ pub fn memory(job: &Arc<Job>, cap_gb: f64) -> Vec<Item> {
 
 /// Ghi rồi đọc file tạm trên ổ trong. File bị xóa tên ngay khi mở nên
 /// kể cả app bị tắt ngang cũng không để lại gì.
-pub fn disk_speed(job: &Arc<Job>, mib: usize) -> Vec<Item> {
-    let fail = |why: String| vec![item("5. Ổ SSD", "speed", "Tốc độ SSD", NotChecked, why, "")];
+/// Mức tối thiểu hợp lý (MB/s) theo loại ổ. Ngưỡng kinh nghiệm, rộng tay để không báo sai.
+fn speed_floor(caps: &Caps, nvme: bool, spinning: bool) -> Option<(f64, &'static str)> {
+    if spinning {
+        None
+    } else if nvme && caps.apple_silicon {
+        Some((1000.0, "SSD trên Mac Apple Silicon thường trên 1500 MB/s."))
+    } else if nvme {
+        Some((400.0, "SSD NVMe trên Mac Intel thường trên 700 MB/s."))
+    } else {
+        Some((200.0, "SSD SATA thường khoảng 400-500 MB/s."))
+    }
+}
+
+pub fn disk_speed(job: &Arc<Job>, mib: usize, caps: &Caps, nvme: bool, spinning: bool) -> Vec<Item> {
+    let it = |st, val: String, note: String| vec![item("5. Ổ SSD", "speed", "Tốc độ ổ trong", st, val, note)];
     match measure(job, mib) {
         Ok((w, r, true)) => {
-            let st = if w < 1000.0 || r < 1000.0 { Warn } else { Pass };
-            vec![item("5. Ổ SSD", "speed", "Tốc độ SSD", st, format!("ghi {w:.0} MB/s, đọc {r:.0} MB/s"),
-                format!("Đo bằng file tạm {mib} MB trên ổ trong, đã xóa. Máy M3/M4 256 GB bình thường trên 1500 MB/s."))]
+            let val = format!("ghi {w:.0} MB/s, đọc {r:.0} MB/s");
+            let base = format!("Đo bằng file tạm {mib} MB trên ổ trong, đã xóa.");
+            match speed_floor(caps, nvme, spinning) {
+                Some((floor, usual)) => it(if w < floor || r < floor { Warn } else { Pass }, val, format!("{base} {usual}")),
+                None => it(Info, val, format!("{base} Máy có ổ quay nên không chấm tốc độ.")),
+            }
         }
-        Ok((.., false)) => vec![item("5. Ổ SSD", "speed", "Tốc độ SSD", Fail, "đọc lại dữ liệu bị sai", "Lỗi ổ hoặc RAM.")],
-        Err(e) => fail(e.to_string()),
+        Ok((.., false)) => it(Fail, "đọc lại dữ liệu bị sai".into(), "Lỗi ổ hoặc RAM.".into()),
+        Err(e) => it(NotChecked, e.to_string(), String::new()),
     }
 }
 
