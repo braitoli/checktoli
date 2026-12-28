@@ -1,10 +1,10 @@
 # KiemTraMac
 
-Kiểm tra Mac mini M4 / MacBook Air M3 cũ tại chỗ người bán. App Rust, cửa sổ WKWebView, chỉ đọc, chạy từ USB.
+Kiểm tra Mac cũ tại chỗ người bán. Từ v0.2.0: giao diện SwiftUI native trên lõi Rust, universal (macOS 12+), chỉ đọc, chạy từ USB.
 Hướng dẫn dùng: [HUONG-DAN.html](../HUONG-DAN.html). Báo cáo mẫu: [samples/bao-cao-mau.html](../samples/bao-cao-mau.html).
 
 ```sh
-./scripts/build.sh                       # -> dist/KiemTraMac.zip (arm64, macOS 13+, ký ad-hoc)
+./scripts/build.sh                       # -> dist/*.zip, *.dmg (universal, macOS 12+, ký ad-hoc)
 cargo test
 cargo run --release -- --cli air --serial SERIAL --out /tmp/bc --load 1   # không cửa sổ, để thử
 ```
@@ -24,18 +24,14 @@ cargo run --release -- --cli air --serial SERIAL --out /tmp/bc --load 1   # khô
 | [bloznelis/kbt](https://github.com/bloznelis/kbt), [KeyboardTester](https://github.com/Mostafa-Abbasi/KeyboardTester) | MIT | 2025 / 2024 | Thử phím (terminal / web) | Không nhận đủ phím hệ thống hoặc phải mở trình duyệt |
 | Có sẵn của Apple: `system_profiler`, `ioreg`, `diskutil`, `profiles`, Parts & Service, Apple Diagnostics | — | theo macOS | Dữ liệu thô, chẩn đoán | **Dùng lại**; hai mục sau là bước hướng dẫn tay |
 
-## Đã kiểm và chưa kiểm
+## Đã kiểm và chưa kiểm (v0.2.0)
 
-Đã chạy thật trên MacBook Pro M4 Pro, macOS 27.3.1: quét, báo cáo, số SMART khớp `smartctl`, đo SSD, RAM,
-tải CPU/GPU 1 phút, nút Dừng, bàn phím (một số phím qua công cụ giả lập; khóa nút Đạt khi chưa đủ phím),
-màn chờ thử cổng, thoát và dọn; mở app từ ổ exFAT, báo cáo ghi trên ổ đó, mở lại còn kết quả đã chấm;
-API camera/micro có trong cửa sổ app. Bố cục in được kiểm bằng Chrome headless (chạy đúng mã nút In).
-
-Chưa kiểm được ở đây (chỉ có test dữ liệu giả hoặc chưa chạy):
-- Máy Mac mini M4 và MacBook Air M3 thật; quạt mini, cổng Ethernet/HDMI/MagSafe, cắm thiết bị thật vào từng cổng.
-- macOS 13–26.
-- File PDF xuất từ chính app (hộp thoại in đã mở được ở bản trước khi đổi sang in báo cáo).
-- Trackpad, force click, màn toàn màn hình, loa, thu micro, hình camera, Touch ID (cần người thao tác / cấp quyền).
-- Kiểm tra nâng cao bằng mật khẩu admin (định dạng kết quả `profiles show` mới có test dữ liệu giả).
-- Máy thật đang bị MDM / kernel panic; bài tải 10 phút.
-- Mở app còn cờ quarantine qua "Open Anyway" (chỉ xác nhận `spctl` từ chối). Máy build không có chứng chỉ Developer ID nên chưa công chứng.
+Đã chạy thật trên **một máy duy nhất**: MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1: tự nhận dạng, quét, báo cáo PDF/HTML,
+đo tốc độ ổ, RAM 2 GB, CPU/GPU 30 giây, đọc quạt; bản x86_64 chạy qua Rosetta trên cùng máy (không thay cho Mac Intel thật).
+Chỉ kiểm bằng dữ liệu giả lập: MacBook Air M3, Mac mini M4, Mac Studio M1 Max, iMac M1, MacBook Pro T2 Touch Bar, MacBook Air 2015,
+iMac ổ quay, đời máy không nhận ra.
+Chưa kiểm được:
+- Mọi máy thật khác máy trên, mọi Mac Intel, macOS 12–26.
+- Cắm thiết bị thật vào cổng; bài màn hình, loa, micro, camera, trackpad, Touch ID bằng tay người; bài tải 10 phút.
+- Kiểm tra nâng cao bằng mật khẩu admin; mật khẩu firmware trên Intel; xóa máy / DFU restore.
+- Gỡ chặn Gatekeeper bằng Open Anyway.

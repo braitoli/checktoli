@@ -1,28 +1,23 @@
 //! Thu thập dữ liệu (chỉ đọc) và đánh giá. Phần đánh giá nhận `Raw` nên test được bằng dữ liệu giả.
 use crate::iokit::{self, Smart};
+use crate::models::{self, Caps, Detected};
 use crate::model::{item, Item, Status, Status::*};
 use crate::sys;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Thông tin người mua nhập: để đối chiếu với tin rao và vỏ hộp.
+/// Thông tin người mua nhập theo tin rao và vỏ hộp. Tất cả đều có thể để trống.
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
 pub struct Expect {
-    /// "mini" (Mac mini M4) hoặc "air" (MacBook Air M3)
-    pub kind: String,
     pub serial: String,
     /// Tháng sản xuất "MM/YYYY" nếu người mua đọc được
-    #[serde(default)]
     pub made: String,
-}
-
-impl Expect {
-    pub fn chip(&self) -> &'static str {
-        if self.kind == "air" { "M3" } else { "M4" }
-    }
-    pub fn model_name(&self) -> &'static str {
-        if self.kind == "air" { "MacBook Air" } else { "Mac mini" }
-    }
+    pub chip: String,
+    /// GB
+    pub ram: String,
+    /// GB
+    pub ssd: String,
 }
 
 #[derive(Default)]
@@ -32,7 +27,7 @@ pub struct Battery {
     pub condition: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Raw {
     pub hardware: Option<Value>,
     pub power: Option<Vec<Value>>,
@@ -58,28 +53,99 @@ pub struct Raw {
     pub first_install_days: Option<u64>,
     pub wifi: Option<Vec<Value>>,
     pub bluetooth: Option<Vec<Value>>,
+    pub caps: Caps,
+    /// Tổng số ổ trong và có ổ quay (HDD) hay không
+    pub disks: usize,
+    pub spinning: bool,
+    /// Kết quả `csrutil status`
+    pub sip: Option<String>,
+    pub battery_ratio: Option<i64>,
 }
 
-pub fn collect() -> Raw {
-    let disk = sys::plist_out("/usr/sbin/diskutil", &["info", "-plist", "disk0"]).and_then(|p| p.into_dictionary());
+/// Ổ vật lý trong máy (iMac Fusion có hai).
+fn internal_disks() -> Vec<plist::Dictionary> {
+    let list = sys::plist_out("/usr/sbin/diskutil", &["list", "-plist", "internal", "physical"]).and_then(|p| p.into_dictionary());
+    let names: Vec<String> = list
+        .and_then(|d| d.get("WholeDisks").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_string().map(String::from))
+        .collect();
+    names.iter().filter_map(|n| sys::plist_out("/usr/sbin/diskutil", &["info", "-plist", n])?.into_dictionary()).collect()
+}
+
+pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
+    step("Nhận dạng máy");
+    let hardware = sys::profiler("SPHardwareDataType").and_then(|v| v.into_iter().next());
+    let ibridge = sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next());
+    let tb = sys::profiler("SPThunderboltDataType").unwrap_or_default();
+    let tb_ports = tb.iter().filter(|b| b.get("receptacle_1_tag").is_some()).count();
+    let get = |k: &str| hardware.as_ref().and_then(|h| h[k].as_str()).unwrap_or_default();
+    let generation = models::marketing_name(get("machine_model"), get("chip_type").starts_with("Apple"));
+    let caps = models::caps(&Detected { hardware: hardware.as_ref(), ibridge: ibridge.as_ref(), touch_id, tb_ports, generation });
+    step("Ổ lưu trữ");
+    let disks = internal_disks();
+    let size = |d: &plist::Dictionary| d.get("TotalSize").and_then(|v| v.as_unsigned_integer()).unwrap_or(0);
+    let status = |d: &plist::Dictionary| d.get("SMARTStatus").and_then(|v| v.as_string()).map(String::from);
+    let spinning = disks.iter().any(|d| d.get("SolidState").and_then(|v| v.as_boolean()) == Some(false));
+    let smart_status = disks.iter().find_map(|d| status(d).filter(|s| s == "Failing")).or_else(|| disks.first().and_then(status));
+    let total: u64 = disks.iter().map(size).sum();
+    let smart = iokit::nvme_smart();
+    step("Pin và nguồn");
+    let power = sys::profiler("SPPowerDataType");
+    let (battery_hours, battery_ratio) = (battery_hours(), battery_ratio());
+    step("Khóa máy và bảo mật");
+    let enrollment = sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20);
+    let hosts = std::fs::read_to_string("/etc/hosts").ok();
+    let sip = sys::stdout("/usr/bin/csrutil", &["status"], 10);
+    step("Lịch sử lỗi và cài đặt");
+    let panics = system_reports(is_panic);
+    let crashes = system_reports(is_crash).map(|v| v.len());
+    let setup = setup_date();
+    let os_version = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into());
+    let first_install_days = first_install_days();
+    step("Wi-Fi và Bluetooth");
+    let wifi = sys::profiler("SPAirPortDataType");
+    let bluetooth = sys::profiler("SPBluetoothDataType");
     Raw {
-        hardware: sys::profiler("SPHardwareDataType").and_then(|v| v.into_iter().next()),
-        power: sys::profiler("SPPowerDataType"),
-        disk_bytes: disk.as_ref().and_then(|d| d.get("TotalSize")).and_then(|v| v.as_unsigned_integer()),
-        smart_status: disk.as_ref().and_then(|d| d.get("SMARTStatus")).and_then(|v| v.as_string()).map(String::from),
-        smart: iokit::nvme_smart(),
-        ibridge: sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next()),
-        enrollment: sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20),
-        hosts: std::fs::read_to_string("/etc/hosts").ok(),
-        panics: system_reports(is_panic),
-        crashes: system_reports(is_crash).map(|v| v.len()),
-        setup: setup_date(),
-        os_version: sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
-        battery_hours: battery_hours(),
+        hardware,
+        power,
+        disk_bytes: (total > 0).then_some(total),
+        smart_status,
+        smart,
+        ibridge,
+        enrollment,
+        hosts,
+        panics,
+        crashes,
+        setup,
+        os_version,
+        battery_hours,
         today: unix_now().map(|s| (s / 86400) as i64),
-        first_install_days: first_install_days(),
-        wifi: sys::profiler("SPAirPortDataType"),
-        bluetooth: sys::profiler("SPBluetoothDataType"),
+        first_install_days,
+        wifi,
+        bluetooth,
+        caps,
+        disks: disks.len(),
+        spinning,
+        sip,
+        battery_ratio,
+    }
+}
+
+/// Dung lượng tối đa theo bộ điều khiển pin, dùng khi macOS không báo phần trăm (Mac Intel).
+fn battery_ratio() -> Option<i64> {
+    let list = sys::plist_out("/usr/sbin/ioreg", &["-a", "-r", "-c", "AppleSmartBattery"])?.into_array()?;
+    let d = list.first()?.as_dictionary()?;
+    let n = |k: &str| d.get(k).and_then(|v| v.as_signed_integer());
+    ratio(n("AppleRawMaxCapacity").or_else(|| n("MaxCapacity")), n("DesignCapacity"))
+}
+
+/// Trên Apple Silicon `MaxCapacity` là phần trăm (100), không phải mAh: bỏ qua.
+fn ratio(max: Option<i64>, design: Option<i64>) -> Option<i64> {
+    match (max, design) {
+        (Some(m), Some(d)) if m > 200 && d > 200 => Some((m * 100 + d / 2) / d),
+        _ => None,
     }
 }
 
@@ -149,9 +215,9 @@ fn section<'a>(v: &'a Option<Vec<Value>>, name: &str) -> Option<&'a Value> {
 }
 
 /// Dung lượng SSD danh nghĩa (GB) gần nhất.
-fn nominal_gb(bytes: u64) -> u64 {
+pub fn nominal_gb(bytes: u64) -> u64 {
     let gb = bytes as f64 / 1e9;
-    [128, 256, 512, 1000, 2000, 4000, 8000]
+    [64, 128, 256, 512, 1000, 2000, 3000, 4000, 8000, 16000]
         .into_iter()
         .min_by(|a, b| (*a as f64 - gb).abs().total_cmp(&(*b as f64 - gb).abs()))
         .unwrap()
@@ -162,7 +228,7 @@ pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
     identity(&mut v, raw, exp);
     locks(&mut v, raw);
     security(&mut v, raw);
-    battery(&mut v, raw, exp);
+    battery(&mut v, raw);
     ssd(&mut v, raw);
     history(&mut v, raw);
     crate::reset::evaluate(&mut v, raw, exp);
@@ -173,32 +239,49 @@ pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
 fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     const G: &str = "1. Nhận dạng";
     let hw = |k: &str| raw.hardware.as_ref().and_then(|h| s(h, k)).map(str::to_string);
-    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, ok: &dyn Fn(&str) -> bool, want: &str| {
+    // Ô tin rao để trống: chỉ hiện số đọc được, không chấm.
+    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, want: &str, ok: &dyn Fn(&str, &str) -> bool| {
+        let want = want.trim();
         v.push(match val {
-            Some(x) => {
-                let st = if ok(&x) { Pass } else { Fail };
-                let note = if st == Pass { String::new() } else { format!("Tin rao / yêu cầu: {want}. Không khớp.") };
-                item(G, id, title, st, x, note)
-            }
-            None => item(G, id, title, NotChecked, "không đọc được", ""),
-        }
-        .crit());
+            Some(x) if want.is_empty() => item(G, id, title, Info, x, "Đối chiếu với tin rao và hóa đơn."),
+            Some(x) if ok(&x, want) => item(G, id, title, Pass, x, "Khớp thông tin đã nhập.").crit(),
+            Some(x) => item(G, id, title, Fail, x, format!("Tin rao ghi: {want}. Không khớp.")).crit(),
+            None => item(G, id, title, NotChecked, "không đọc được", "").crit(),
+        });
     };
-    check(v, "model", "Dòng máy", hw("machine_name").map(|n| format!("{n} ({})", hw("machine_model").unwrap_or_default())),
-        &|x| x.starts_with(exp.model_name()), exp.model_name());
-    let chip = exp.chip();
-    check(v, "chip", "Chip", hw("chip_type"), &|x| x == format!("Apple {chip}"), &format!("Apple {chip}"));
-    check(v, "ram", "RAM", hw("physical_memory"), &|x| x == "16 GB", "16 GB");
-    check(v, "ssd_size", "Dung lượng SSD", raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &|x| x == "256 GB", "256 GB");
+    let model = hw("machine_name").map(|n| format!("{n} ({})", hw("machine_model").unwrap_or_default()));
+    check(v, "model", "Dòng máy", model, "", &|_, _| true);
+    let chip = hw("chip_type").or_else(|| {
+        hw("cpu_type").map(|c| match hw("current_processor_speed") {
+            Some(speed) => format!("{c} {speed}"),
+            None => c,
+        })
+    });
+    let squash = |x: &str| x.to_lowercase().replace("apple", "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let exact_or_part = |x: &str, want: &str| {
+        let (x, want) = (squash(x), squash(want));
+        // "M3" không được khớp "M3 Pro".
+        if x.starts_with('m') { x == want } else { x.contains(&want) }
+    };
+    check(v, "chip", "Chip", chip, &exp.chip, &exact_or_part);
+    let gb = |x: &str| x.split_whitespace().next().unwrap_or_default().to_string();
+    check(v, "ram", "RAM", hw("physical_memory"), &exp.ram, &|x, want| gb(x) == gb(want.trim_end_matches("GB").trim_end_matches("gb")));
+    check(v, "ssd_size", "Dung lượng ổ trong", raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &exp.ssd, &|x, want| {
+        let want = want.to_lowercase().replace(' ', "");
+        let want = match want.strip_suffix("tb") {
+            Some(t) => t.parse::<u64>().ok().map(|t| t * 1000),
+            None => want.trim_end_matches("gb").parse().ok(),
+        };
+        want.is_some_and(|w| gb(x) == w.to_string())
+    });
     let serial = hw("serial_number");
     let want = exp.serial.trim().to_uppercase();
     v.push(match (&serial, want.is_empty()) {
-        (Some(x), false) if x.to_uppercase() == want => item(G, "serial", "Số serial", Pass, x.clone(), "Khớp serial đã nhập."),
-        (Some(x), false) => item(G, "serial", "Số serial", Fail, x.clone(), format!("KHÁC serial trên hộp / tin rao ({want}).")),
-        (Some(x), true) => item(G, "serial", "Số serial", NotChecked, x.clone(), "Chưa nhập serial trên hộp hoặc đáy máy để đối chiếu."),
-        (None, _) => item(G, "serial", "Số serial", NotChecked, "không đọc được", ""),
-    }
-    .crit());
+        (Some(x), false) if x.to_uppercase() == want => item(G, "serial", "Số serial", Pass, x.clone(), "Khớp serial đã nhập.").crit(),
+        (Some(x), false) => item(G, "serial", "Số serial", Fail, x.clone(), format!("KHÁC serial trên hộp / tin rao ({want}).")).crit(),
+        (Some(x), true) => item(G, "serial", "Số serial", Info, x.clone(), "Chưa nhập serial trên hộp hoặc đáy máy để đối chiếu."),
+        (None, _) => item(G, "serial", "Số serial", NotChecked, "không đọc được", "").crit(),
+    });
     if let Some(m) = hw("model_number") {
         let (st, note) = match m.chars().next() {
             Some('F') => (Warn, "Bắt đầu bằng F: máy tân trang (refurbished). Giá phải thấp hơn máy bán lẻ."),
@@ -213,10 +296,12 @@ fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
 fn locks(v: &mut Vec<Item>, raw: &Raw) {
     const G: &str = "2. Khóa máy";
     let hw = raw.hardware.as_ref();
+    let known_old = raw.hardware.is_some() && !raw.caps.secure_chip() && !raw.caps.family.is_empty();
     v.push(match hw.and_then(|h| s(h, "activation_lock_status")) {
         Some("activation_lock_disabled") => item(G, "activation_lock", "Activation Lock", Pass, "Tắt", ""),
         Some("activation_lock_enabled") => item(G, "activation_lock", "Activation Lock", Fail, "ĐANG BẬT",
             "Người bán phải tắt Tìm (Find My) và đăng xuất iCloud, rồi chạy lại. Không trả tiền khi còn khóa."),
+        None if known_old => item(G, "activation_lock", "Activation Lock", Na, "đời máy này không có chip T2", "Vẫn phải xem người bán đã đăng xuất iCloud và tắt Tìm (Find My)."),
         other => item(G, "activation_lock", "Activation Lock", NotChecked, other.unwrap_or("không đọc được"), ""),
     }
     .crit());
@@ -250,10 +335,15 @@ fn locks(v: &mut Vec<Item>, raw: &Raw) {
 fn security(v: &mut Vec<Item>, raw: &Raw) {
     const G: &str = "3. Bảo mật, linh kiện, ngoại hình";
     let get = |k: &str| raw.ibridge.as_ref().and_then(|b| s(b, k));
+    let no_chip = !raw.caps.secure_chip() && !raw.caps.family.is_empty();
     let mut add = |id: &str, title: &str, key: &str, good: &str, bad: Status, note: &str| {
         v.push(match get(key) {
             Some(x) if x.trim() == good => item(G, id, title, Pass, x, ""),
             Some(x) => item(G, id, title, bad, x, note),
+            // Máy không có chip T2: SIP vẫn đọc được bằng csrutil, các mục khác không tồn tại.
+            None if id == "sip" && raw.sip.as_deref().is_some_and(|x| x.contains("status: enabled")) => item(G, id, title, Pass, "Enabled", ""),
+            None if id == "sip" && raw.sip.as_deref().is_some_and(|x| x.contains("status: disabled")) => item(G, id, title, bad, "Disabled", note),
+            None if no_chip && id != "sip" => item(G, id, title, Na, "máy không có chip T2", ""),
             None => item(G, id, title, NotChecked, "không đọc được", ""),
         });
     };
@@ -273,13 +363,16 @@ pub fn battery_values(power: &Option<Vec<Value>>) -> Battery {
     }
 }
 
-fn battery(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
+fn battery(v: &mut Vec<Item>, raw: &Raw) {
     const G: &str = "4. Pin và sạc";
-    if exp.kind != "air" {
-        v.push(item(G, "battery", "Pin", Na, "Mac mini không có pin", ""));
+    let mut b = battery_values(&raw.power);
+    // Chỉ coi là "không có pin" khi chắc đây là máy để bàn.
+    if !raw.caps.laptop && !raw.caps.family.is_empty() && b.cycles.is_none() {
+        v.push(item(G, "battery", "Pin", Na, format!("{} không có pin", raw.caps.family), ""));
         return;
     }
-    let b = battery_values(&raw.power);
+    let computed = b.max_capacity.is_none() && raw.battery_ratio.is_some();
+    b.max_capacity = b.max_capacity.or(raw.battery_ratio);
     v.push(match b.cycles {
         Some(c) => {
             let st = if c > 1000 { Fail } else if c > 300 { Warn } else { Pass };
@@ -291,13 +384,15 @@ fn battery(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     v.push(match b.max_capacity {
         Some(p) => {
             let st = if p < 80 { Fail } else if p < 90 { Warn } else { Pass };
-            item(G, "capacity", "Dung lượng pin tối đa", st, format!("{p}%"), "Dưới 80% là pin cần thay.")
+            let how = if computed { " Tính từ số của bộ điều khiển pin, có thể lệch vài phần trăm." } else { "" };
+            item(G, "capacity", "Dung lượng pin tối đa", st, format!("{p}%"), format!("Dưới 80% là pin cần thay.{how}"))
         }
         None => item(G, "capacity", "Dung lượng pin tối đa", NotChecked, "không đọc được", ""),
     }
     .crit());
     v.push(match b.condition.as_deref() {
         Some(c @ ("Good" | "Normal")) => item(G, "condition", "Tình trạng pin", Pass, c, ""),
+        Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", "Tình trạng pin", Warn, c, "Pin đã xuống cấp."),
         Some(c) => item(G, "condition", "Tình trạng pin", Fail, c, "macOS đề nghị bảo dưỡng pin."),
         None => item(G, "condition", "Tình trạng pin", NotChecked, "không đọc được", ""),
     });
@@ -305,8 +400,8 @@ fn battery(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     v.push(match chg.and_then(|c| s(c, "sppower_battery_charger_connected")) {
         Some("TRUE") => {
             let w: u32 = chg.and_then(|c| s(c, "sppower_ac_charger_watts")).and_then(|x| x.parse().ok()).unwrap_or(0);
-            let st = if w == 0 { NotChecked } else if w < 30 { Warn } else { Pass };
-            item(G, "charger", "Bộ sạc đang cắm", st, format!("{w} W"), "Bộ sạc kèm MacBook Air M3 là 30 W hoặc 35 W. Xem tận mắt logo, cáp và ổ cắm.")
+            let st = if w == 0 { NotChecked } else { Info };
+            item(G, "charger", "Bộ sạc đang cắm", st, format!("{w} W"), "So với công suất bộ sạc kèm đời máy này. Xem tận mắt logo, cáp và ổ cắm.")
         }
         _ => item(G, "charger", "Bộ sạc đang cắm", NotChecked, "chưa cắm sạc", "Cắm sạc đi kèm rồi bấm quét lại."),
     });
@@ -317,11 +412,18 @@ fn ssd(v: &mut Vec<Item>, raw: &Raw) {
     v.push(match raw.smart_status.as_deref() {
         Some("Verified") => item(G, "smart_status", "SMART (macOS)", Pass, "Verified", ""),
         Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, "Failing", "Ổ sắp hỏng."),
+        Some("Not Supported") => item(G, "smart_status", "SMART (macOS)", Na, "ổ này không báo SMART", ""),
         other => item(G, "smart_status", "SMART (macOS)", NotChecked, other.unwrap_or("không đọc được"), ""),
     }
     .crit());
+    if raw.spinning {
+        v.push(item(G, "hdd", "Ổ cứng quay (HDD)", Warn, format!("máy có ổ quay, {} ổ trong", raw.disks),
+            "Ổ quay cũ dễ hỏng và chậm. Kiểm thêm bằng Disk Utility > First Aid."));
+    }
     let Some(m) = &raw.smart else {
-        v.push(item(G, "wear", "Độ mòn SSD", NotChecked, "không đọc được SMART log NVMe", "").crit());
+        // Apple Silicon và T2 luôn dùng NVMe: không đọc được là thiếu dữ liệu. Ổ SATA thì không có log này.
+        let it = item(G, "wear", "Độ mòn SSD", NotChecked, "không đọc được SMART log NVMe", "Ổ SATA và ổ quay không có log này.");
+        v.push(if raw.caps.secure_chip() || raw.caps.family.is_empty() { it.crit() } else { it });
         return;
     };
     let spare_bad = m.spare < m.spare_threshold;
@@ -412,7 +514,9 @@ mod tests {
             setup: Some(("01/01/2026".into(), 300)),
             ..Default::default()
         };
-        (raw, Expect { kind: "mini".into(), serial: "abc123".into(), ..Default::default() })
+        let mut raw = raw;
+        raw.caps = crate::models::tests::of("Mac mini", "Mac16,10", Some("Apple M4"), None);
+        (raw, Expect { serial: "abc123".into(), chip: "M4".into(), ram: "16".into(), ssd: "256".into(), ..Default::default() })
     }
 
     #[test]
@@ -420,7 +524,7 @@ mod tests {
         let (raw, exp) = mini();
         let v = evaluate(&raw, &exp);
         assert_eq!(status(&v, "battery"), Na);
-        for id in ["model", "chip", "ram", "ssd_size", "serial", "activation_lock", "mdm", "hosts", "wear", "panics"] {
+        for id in ["chip", "ram", "ssd_size", "serial", "activation_lock", "mdm", "hosts", "wear", "panics"] {
             assert_eq!(status(&v, id), Pass, "{id}");
         }
         assert_eq!(verdict(&v).0, Verdict::Buy);
@@ -441,7 +545,7 @@ mod tests {
 
     #[test]
     fn nothing_readable_never_passes() {
-        let v = evaluate(&Raw::default(), &Expect { kind: "air".into(), ..Default::default() });
+        let v = evaluate(&Raw::default(), &Expect::default());
         assert!(v.iter().all(|i| i.status != Pass), "{:?}", v.iter().filter(|i| i.status == Pass).collect::<Vec<_>>());
         assert_eq!(verdict(&v).0, Verdict::Incomplete);
     }
@@ -451,12 +555,33 @@ mod tests {
         let (mut raw, _) = mini();
         raw.power = Some(vec![json!({"_name":"spbattery_information","sppower_battery_health_info":
             {"sppower_battery_cycle_count":1200,"sppower_battery_health":"Service Recommended","sppower_battery_health_maximum_capacity":"78%"}})]);
-        let v = evaluate(&raw, &Expect { kind: "air".into(), ..Default::default() });
-        for id in ["cycles", "capacity", "condition", "model", "chip"] {
+        raw.caps = crate::models::tests::of("MacBook Air", "Mac15,12", Some("Apple M3"), None);
+        let v = evaluate(&raw, &Expect { chip: "Apple M3".into(), ..Default::default() });
+        for id in ["cycles", "capacity", "condition", "chip"] {
             assert_eq!(status(&v, id), Fail, "{id}");
         }
-        assert_eq!(status(&v, "serial"), NotChecked);
+        assert_eq!(status(&v, "serial"), Info);
         assert_eq!(status(&v, "charger"), NotChecked);
+    }
+
+    #[test]
+    fn blank_listing_never_fails_and_intel_without_t2_is_not_blocked_by_missing_hardware() {
+        let (raw, _) = mini();
+        let v = evaluate(&raw, &Expect::default());
+        for id in ["chip", "ram", "ssd_size", "serial"] {
+            assert_eq!(status(&v, id), Info, "{id}");
+        }
+        let old = evaluate(&crate::fixtures::raw("intel").unwrap(), &Expect::default());
+        for id in ["activation_lock", "secure_boot"] {
+            assert_eq!(status(&old, id), Na, "{id}");
+        }
+        assert!(!old.iter().find(|i| i.id == "wear").unwrap().critical);
+        // Chip "M3" không được khớp máy "M3 Pro".
+        let mut pro = mini().0;
+        pro.hardware.as_mut().unwrap()["chip_type"] = json!("Apple M4 Pro");
+        assert_eq!(status(&evaluate(&pro, &Expect { chip: "M4".into(), ..Default::default() }), "chip"), Fail);
+        assert_eq!(ratio(Some(4200), Some(5000)), Some(84));
+        assert_eq!(ratio(Some(100), Some(4563)), None);
     }
 
     #[test]

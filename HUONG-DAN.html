@@ -1,28 +1,29 @@
 <!doctype html><html lang="vi"><meta charset="utf-8"><title>Hướng dẫn KiemTraMac</title>
 <style>body{font:14px/1.55 -apple-system,sans-serif;max-width:760px;margin:24px auto;padding:0 16px}h2{margin-top:22px}code{background:#f0f2f4;padding:1px 4px;border-radius:4px}</style>
-<h1>KiemTraMac — kiểm Mac mini M4 / MacBook Air M3 cũ</h1>
+<h1>KiemTraMac — kiểm Mac cũ (Apple Silicon và Intel, macOS 12 trở lên)</h1>
 
 <h2>1. Chuẩn bị ở nhà</h2>
 <ol>
 <li>Dùng <b>DMG</b>: mở DMG, kéo <code>KiemTraMac.app</code> và <code>HUONG-DAN.html</code> vào một thư mục <b>KiemTraMac</b> trên USB. Dùng <b>zip</b>: giải nén, chép cả thư mục <b>KiemTraMac</b> vào USB.</li>
-<li>Trên máy của mình, mở Terminal và chạy <code>xattr -cr /Volumes/TÊN-USB/KiemTraMac</code> để máy người bán không chặn app (app chưa được Apple công chứng).</li>
-<li>Muốn chạy thẳng từ DMG: chép file <code>.dmg</code> vào USB rồi chạy <code>xattr -c /Volumes/TÊN-USB/*.dmg</code>. DMG chỉ đọc nên báo cáo được ghi vào <code>KiemTraMac/BaoCao</code> trên USB chứa file DMG; không thấy USB thì ghi ra Desktop.</li>
-<li>Mang theo: USB này, một USB nhỏ khác để thử cổng, tai nghe 3,5 mm, cáp HDMI + màn hình (mini), cáp mạng (mini), sạc (Air).</li>
+<li>Trên máy của mình, mở Terminal và chạy <code>xattr -cr /Volumes/TÊN-USB/KiemTraMac</code> để máy người bán không chặn app (app chưa được Apple công chứng). USB exFAT có thể in vài dòng "Operation not permitted" cho file <code>._*</code>: bỏ qua được.</li>
+<li>Muốn chạy thẳng từ DMG: chép file <code>.dmg</code> vào USB rồi chạy <code>xattr -c /Volumes/TÊN-USB/*.dmg</code>. DMG chỉ đọc nên báo cáo được ghi vào thư mục <code>BaoCao</code> cạnh file <code>.dmg</code> trên USB; không thấy USB thì ghi ra Desktop.</li>
+<li>Mang theo: USB này, một USB nhỏ khác để thử cổng, tai nghe 3,5 mm, cáp HDMI + màn hình, cáp mạng (máy để bàn), sạc (máy xách tay).</li>
 <li>Đòi người bán cho xem hộp/hóa đơn, ghi lại serial.</li>
 </ol>
 
 <h2>2. Tại chỗ — một bước: nhấp đúp <code>KiemTraMac.app</code></h2>
 <p>Nếu macOS báo không mở được (app chưa được Apple công chứng): vào <b>Cài đặt hệ thống &gt; Quyền riêng tư &amp; Bảo mật</b>, kéo xuống bấm <b>Vẫn mở (Open Anyway)</b>, nhập mật khẩu máy (<a href="https://support.apple.com/en-us/102445">hướng dẫn của Apple</a>). Cách này để lại một ngoại lệ bảo mật trên máy người bán; bước xóa máy sau cùng sẽ xóa nó.</p>
 <ol>
-<li>Chọn loại máy, nhập serial trên hộp, bấm <b>Bắt đầu quét</b> (dưới 1 phút).</li>
-<li><b>Chạy tải nặng 10 phút</b>: đo SSD, RAM, CPU, GPU, quạt. Cắm sạc nếu là Air. Lắng nghe quạt.</li>
-<li>Trong lúc chờ: xem ngoại hình, tra bảo hành, mở Parts &amp; Service. Sau đó thử từng cổng, bàn phím, bàn di, màn hình, loa, micro, camera, Touch ID bằng nút <b>Thử</b>. Camera/micro: bấm <b>Cho phép</b> khi macOS hỏi.</li>
+<li>Màn hình đầu hiện máy đã tự nhận dạng (đời máy, chip, RAM, ổ, serial, macOS): so ngay với tin rao. Nhập thêm serial trên hộp, chip, RAM, ổ nếu muốn app đối chiếu, rồi bấm <b>Bắt đầu kiểm tra</b> (dưới 1 phút).</li>
+<li>Ở mục <b>Tổng quan</b> hoặc <b>Tải nặng</b>, bấm <b>Chạy bài tải</b> (10 phút): đo ổ, RAM, CPU, GPU, quạt. Cắm sạc nếu là máy xách tay. Lắng nghe quạt.</li>
+<li>Trong lúc chờ: xem ngoại hình, tra bảo hành, mở Parts &amp; Service. Sau đó thử từng cổng, bàn phím, bàn di, màn hình, loa, micro, camera, Touch ID bằng nút <b>Thử</b>, rồi <b>Chấm</b>. Máy không có cổng hay bộ phận đó thì chấm <b>Máy không có bộ phận này</b>. Camera/micro: bấm <b>Cho phép</b> khi macOS hỏi.</li>
 <li><b>Kiểm tra nâng cao</b> (cần <b>mật khẩu admin</b> do người bán tự gõ, cần mạng): hỏi máy chủ Apple xem serial có thuộc tổ chức nào.</li>
-<li><b>Lưu báo cáo</b>, rồi <b>Thoát và dọn dẹp</b>. Báo cáo nằm ở <code>KiemTraMac/BaoCao/</code> trên USB; dùng <b>In / PDF</b> để lưu PDF.</li>
+<li>Vào <b>Báo cáo PDF</b>, bấm <b>Lưu PDF và HTML</b> (file nằm ở <code>BaoCao/</code> cạnh app trên USB), rồi thoát app bằng ⌘Q: app tự dọn dữ liệu nó tạo trên máy.</li>
 </ol>
 
 <h2>3. Sau cùng (chỉ khi mọi thứ khác đã ổn)</h2>
 <ol>
+<li>Các bước dưới dành cho Apple Silicon; với Mac Intel app hiện hướng dẫn riêng ngay tại từng mục (phím Option, Command-R, D).</li>
 <li><b>Khóa Recovery:</b> tắt máy, giữ nút nguồn đến khi thấy Options, chọn Options; không được đòi mật khẩu hay tài khoản lạ. Chấm mục này khi mở lại app.</li>
 <li><b>Apple Diagnostics:</b> tắt máy, giữ nút nguồn đến khi thấy Options, thả ra, giữ <b>Command-D</b>. Mã <b>ADP000</b> = không lỗi; mã khác tra <a href="https://support.apple.com/en-us/102334">tại đây</a>.</li>
 <li><b>Xóa tất cả nội dung và cài đặt</b> (Cài đặt &gt; Cài đặt chung &gt; Chuyển hoặc đặt lại), người bán tự nhập mật khẩu; kích hoạt lại qua Wi-Fi. Thấy <i>Remote Management</i> hoặc đòi tài khoản Apple của chủ cũ: <b>không mua</b>.</li>
@@ -39,7 +40,7 @@
 </ul>
 
 <h2>Số liệu có bị reset hay thay linh kiện?</h2>
-<p>Nhóm <b>6b</b> trong báo cáo đối chiếu số giờ, chu kỳ và TB ghi với nhau và với ngày mở bán dòng máy; mâu thuẫn thì <b>CẢNH BÁO</b>. Nhập <b>tháng sản xuất</b> (macOS 27: Cài đặt &gt; Cài đặt chung &gt; Giới thiệu &gt; Chứng nhận quy định (Regulatory Certification) &gt; Date of Manufacture) để đối chiếu thêm, nhất là với Mac mini.</p>
+<p>Nhóm <b>6b</b> trong báo cáo đối chiếu số giờ, chu kỳ và TB ghi với nhau và với ngày mở bán dòng máy; mâu thuẫn thì <b>CẢNH BÁO</b>. Nhập <b>tháng sản xuất</b> (macOS 27: Cài đặt &gt; Cài đặt chung &gt; Giới thiệu &gt; Chứng nhận quy định (Regulatory Certification) &gt; Date of Manufacture) để đối chiếu thêm, nhất là với máy để bàn (không có pin làm đồng hồ thứ hai).</p>
 <ul>
 <li>Xóa máy / DFU restore làm <b>mất log lỗi</b>. Số của pin và SSD dự kiến vẫn còn (chưa thử thật).</li>
 <li><b>Không thể biết:</b> lỗi trước khi xóa máy; linh kiện thay có số liệu hợp lý; bộ đếm bị ghi lại bằng dụng cụ chuyên dụng; ngày sản xuất từ serial.</li>
@@ -48,9 +49,9 @@
 
 <h2>App không làm / không biết được</h2>
 <ul>
-<li>Không đọc tệp cá nhân, không gửi gì đi. Ghi duy nhất: báo cáo trên USB và một file tạm 1 GB trên ổ máy (tự xóa). macOS vẫn có thể ghi nhận trong log hệ thống là app đã chạy, và để lại vài thư mục rỗng <code>com.apple.WebKit…kiemtramac</code> trong thư mục tạm mà macOS không cho xóa (bước xóa máy sẽ xóa).</li>
+<li>Không đọc tệp cá nhân, không gửi gì đi. Ghi duy nhất: báo cáo trên USB và một file tạm 1 GB trên ổ máy (tự xóa). macOS vẫn có thể ghi nhận trong log hệ thống là app đã chạy, và để lại vài thư mục rỗng mang tên app trong thư mục tạm mà macOS không cho xóa (bước xóa máy sẽ xóa).</li>
 <li>Không phát hiện được linh kiện thay mà macOS không báo, vào nước chưa gây lỗi, máy gian lận chưa khóa, lỗi chỉ xảy ra sau nhiều giờ, ô RAM mà hệ điều hành đang dùng.</li>
 <li>Không đếm được lần tắt nguồn ép buộc hay sập nguồn không để lại file panic (chỉ có số “tắt đột ngột” của SSD).</li>
-<li>Nếu macOS chạy app từ bản sao tạm và không thấy USB, báo cáo ghi vào <code>Desktop/KiemTraMac</code> — chép về rồi xóa. Đường dẫn luôn hiện ở đầu cửa sổ.</li>
+<li>Nếu macOS chạy app từ bản sao tạm và không thấy USB, báo cáo ghi vào <code>Desktop/KiemTraMac</code> — chép về rồi xóa. Đường dẫn hiện ra khi lưu báo cáo.</li>
 </ul>
 </html>

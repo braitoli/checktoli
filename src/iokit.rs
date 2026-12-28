@@ -211,6 +211,9 @@ impl Smc {
             b"flt " => Some(f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
             b"ui8 " => Some(b[0] as f32),
             b"ui32" => Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f32),
+            // Mac Intel dùng số dấu phẩy cố định, byte cao trước.
+            b"fpe2" => Some(u16::from_be_bytes([b[0], b[1]]) as f32 / 4.0),
+            b"sp78" => Some(i16::from_be_bytes([b[0], b[1]]) as f32 / 256.0),
             _ => None,
         }
     }
@@ -228,7 +231,7 @@ impl Smc {
             .filter_map(|i| {
                 let k = self.call(&SmcData { data8: 8, data32: i, ..Default::default() })?.key;
                 let s = String::from_utf8(k.to_be_bytes().to_vec()).ok()?;
-                (s.starts_with("Tp") || s.starts_with("Te") || s.starts_with("Tg")).then_some(s)
+                ["Tp", "Te", "Tg", "TC", "TG"].iter().any(|p| s.starts_with(p)).then_some(s)
             })
             .collect()
     }

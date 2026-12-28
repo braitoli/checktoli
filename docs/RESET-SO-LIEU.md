@@ -14,8 +14,8 @@ Kiểm lại ngày 28/12/2026. **Chưa thử xóa máy hay DFU restore thật**:
 - Giờ của SSD hoặc pin nhiều hơn thời gian từ khi dòng máy mở bán (cộng 150 ngày).
 - TB đã ghi quá lớn so với giờ bật (trên 5 TB mỗi giờ).
 - SSD gần như mới (dưới 1 TB, dưới 50 giờ) trong khi pin đã dùng nhiều hoặc máy sản xuất đã lâu.
-- SSD bật nhiều giờ hơn hẳn pin: pin đã thay hoặc bộ đếm pin bị reset (Air).
-- Chu kỳ sạc nhiều phi lý so với giờ chạy, hoặc từ 500 chu kỳ mà vẫn 100% (Air).
+- SSD bật nhiều giờ hơn hẳn pin: pin đã thay hoặc bộ đếm pin bị reset (máy xách tay).
+- Chu kỳ sạc nhiều phi lý so với giờ chạy, hoặc từ 500 chu kỳ mà vẫn 100% (máy xách tay).
 - Nếu nhập tháng sản xuất: số giờ không khớp với tháng đó.
 
 Đây là dấu hiệu để hỏi thêm, không phải bằng chứng. "Không thấy mâu thuẫn" không chứng minh là chưa reset.
@@ -25,7 +25,7 @@ Số giờ chạy của pin: Apple không công bố đơn vị (tài liệu TI 
 ## Không thể phát hiện
 
 - Lỗi và panic trước lần xóa hoặc DFU restore.
-- Thay pin, SSD, bo mạch bằng linh kiện có số liệu hợp lý. Mac mini không có pin nên gần như không có đồng hồ thứ hai để đối chiếu SSD.
+- Thay pin, SSD, bo mạch bằng linh kiện có số liệu hợp lý. Máy để bàn không có pin nên gần như không có đồng hồ thứ hai để đối chiếu SSD.
 - Bộ đếm bị ghi lại bằng dụng cụ chuyên dụng cho ra số hợp lý.
 - Ngày sản xuất từ serial: Apple dùng [serial ngẫu nhiên từ 2021](https://www.macrumors.com/2021/03/09/apple-randomized-serial-numbers-early-2021/).
 - "Date of Manufacture" (macOS 27) có thể theo bo mạch chứ không theo cả máy: [mới có một người dùng báo](https://www.macrumors.com/how-to/check-your-mac-manufacture-date-macos/), Apple chưa xác nhận.

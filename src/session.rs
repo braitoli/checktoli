@@ -1,6 +1,7 @@
 //! Một phiên kiểm một máy: danh sách mục, trạng thái lưu trên USB và báo cáo HTML.
 use crate::collect::{self, Expect};
 use crate::model::{item, verdict, Item, Status, Status::*};
+use crate::models::Caps;
 use crate::sys;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -12,60 +13,106 @@ pub struct Session {
     pub machine: String,
     pub checked_at: String,
     pub items: Vec<Item>,
+    #[serde(default)]
+    pub caps: Caps,
 }
 
-/// Mục cần người làm (hoặc bài tải nặng): luôn có mặt, mặc định CHƯA KIỂM.
-pub fn pending_items(kind: &str) -> Vec<Item> {
-    let air = kind == "air";
+/// Mục cần người làm (hoặc bài tải nặng): luôn có mặt. Bộ phận đời máy không có thì
+/// là KHÔNG ÁP DỤNG; còn lại mặc định CHƯA KIỂM. Chưa nhận ra máy thì coi là có đủ.
+pub fn pending_items(c: &Caps) -> Vec<Item> {
+    let unknown = c.family.is_empty();
+    let laptop = c.laptop || unknown;
     let mut v = Vec::new();
     let mut add = |g: &str, id: &str, title: &str, how: &str| v.push(item(g, id, title, NotChecked, "", how));
     let g = "2. Khóa máy";
-    add(g, "icloud", "Đã đăng xuất iCloud", "Cài đặt hệ thống: đầu thanh bên phải hiện \"Đăng nhập bằng Tài khoản Apple\". Không xem tên tài khoản.");
-    add(g, "erase", "Xóa máy + kích hoạt lại, không hỏi khóa/MDM",
-        "LÀM SAU CÙNG (xóa mất log). Cài đặt > Cài đặt chung > Chuyển hoặc đặt lại > Xóa tất cả nội dung và cài đặt; kích hoạt qua Wi-Fi: không hiện Remote Management, không đòi tài khoản chủ cũ.");
-    add(g, "dep_server", "Hỏi máy chủ Apple: serial có thuộc tổ chức nào (cần mật khẩu admin, cần mạng)", "Bấm nút \"Kiểm tra nâng cao\".");
-    let g = "1. Nhận dạng";
-    add(g, "coverage", "Bảo hành / AppleCare", "Mở checkcoverage.apple.com, nhập serial: xem đúng đời máy và còn hạn đến khi nào.");
+    add(g, "icloud", "Đã đăng xuất iCloud", "Cài đặt hệ thống (Tùy chọn Hệ thống): phải hiện nút đăng nhập Tài khoản Apple / Apple ID. Không xem tên tài khoản.");
+    add(g, "erase", "Xóa máy + kích hoạt lại, không hỏi khóa/MDM", if c.secure_chip() || unknown {
+        "LÀM SAU CÙNG (xóa mất log). Cài đặt hệ thống > Cài đặt chung > Chuyển hoặc đặt lại > Xóa tất cả nội dung và cài đặt; kích hoạt qua Wi-Fi: không hiện Remote Management, không đòi tài khoản chủ cũ."
+    } else {
+        "LÀM SAU CÙNG (xóa mất log). Máy không có chip T2: khởi động giữ Command-R, dùng Disk Utility xóa ổ rồi cài lại macOS; lúc thiết lập không được hiện Remote Management."
+    });
+    add(g, "dep_server", "Hỏi máy chủ Apple: serial có thuộc tổ chức nào (cần mật khẩu admin, cần mạng)", "Bấm \"Kiểm tra nâng cao\".");
+    add("1. Nhận dạng", "coverage", "Bảo hành / AppleCare", "Mở checkcoverage.apple.com, nhập serial: xem đúng đời máy và còn hạn đến khi nào.");
     let g = "3. Bảo mật, linh kiện, ngoại hình";
     add(g, "parts", "Lịch sử linh kiện và sửa chữa (Parts & Service)",
         "macOS 26 trở lên: Cài đặt > Cài đặt chung > Giới thiệu > Parts & Service. Mục này CHỈ hiện khi máy phát hiện đã sửa. Không có mục = đạt; \"Used\"/\"Unverified\" = cảnh báo; \"Unknown\" = lỗi. macOS cũ hơn: để CHƯA KIỂM.");
     add(g, "exterior", "Ngoại hình, ốc, vết cạy, vào nước", "Móp, cong, ốc tòe đầu, rỉ sét trong cổng, serial trên vỏ khớp serial trong máy.");
-    add("6. Lịch sử lỗi", "diagnostics", "Apple Diagnostics",
-        "Tắt máy. Giữ nút nguồn đến khi thấy Options, thả ra, giữ Command-D. Chọn bài kiểm, ghi mã tham chiếu: ADP000 = không lỗi. Mã khác: tra support.apple.com/102334.");
-    add("3. Bảo mật, linh kiện, ngoại hình", "recovery", "Khóa Recovery / khóa khởi động",
-        "Tắt máy, giữ nút nguồn đến khi thấy Options, chọn Options. Không được đòi mật khẩu Recovery hay tài khoản lạ (hỏi mật khẩu của chính người bán là bình thường).");
-    let g = "7. Kết nối";
-    let ports: &[(&str, &str)] = if air {
-        &[("port_tb1", "Cổng Thunderbolt/USB-C trái (sau)"), ("port_tb2", "Cổng Thunderbolt/USB-C trái (trước)"), ("port_magsafe", "Cổng sạc MagSafe"), ("port_jack", "Giắc tai nghe 3,5 mm")]
+    add(g, "recovery", "Khóa Recovery / mật khẩu firmware", if c.apple_silicon || unknown {
+        "Tắt máy, giữ nút nguồn đến khi thấy Options, chọn Options. Không được đòi mật khẩu Recovery hay tài khoản lạ (hỏi mật khẩu của chính người bán là bình thường)."
     } else {
-        &[("port_front1", "USB-C mặt trước 1"), ("port_front2", "USB-C mặt trước 2"), ("port_tb1", "Thunderbolt sau 1"), ("port_tb2", "Thunderbolt sau 2"),
-          ("port_tb3", "Thunderbolt sau 3"), ("port_hdmi", "HDMI"), ("port_eth", "Ethernet (LAN)"), ("port_jack", "Giắc tai nghe 3,5 mm")]
-    };
-    for (id, title) in ports {
+        "Tắt máy, bật lại và giữ phím Option: thấy ổ khóa đòi mật khẩu firmware là phải bắt người bán gỡ. Thử cả Command-R vào Recovery."
+    });
+    add("6. Lịch sử lỗi", "diagnostics", "Apple Diagnostics", if c.apple_silicon || unknown {
+        "Tắt máy. Giữ nút nguồn đến khi thấy Options, thả ra, giữ Command-D. ADP000 = không lỗi. Mã khác: tra support.apple.com/102334."
+    } else {
+        "Tắt máy, bật lại và giữ phím D (không được thì Option-D, cần mạng). ADP000 = không lỗi. Mã khác: tra support.apple.com/102334."
+    });
+    let g = "7. Kết nối";
+    let family = c.family.as_str();
+    let mut ports: Vec<(String, String)> = (1..=c.tb_ports.max(2)).map(|n| (format!("port_tb{n}"), format!("Cổng USB-C / Thunderbolt {n}"))).collect();
+    let mut extra = |id: &str, title: &str| ports.push((id.into(), title.into()));
+    let desktop = !laptop;
+    // Đời máy khác nhau: cổng nào máy không có thì người kiểm bấm "Không có cổng này".
+    if desktop || family == "MacBook Pro" || !c.apple_silicon {
+        extra("port_usba", "Cổng USB-A");
+        extra("port_hdmi", "HDMI");
+        extra("port_sd", "Khe thẻ SD");
+    }
+    if desktop {
+        extra("port_eth", "Ethernet (LAN)");
+    }
+    if laptop {
+        extra("port_magsafe", "Cổng sạc MagSafe");
+    }
+    extra("port_jack", "Giắc tai nghe 3,5 mm");
+    for (id, title) in &ports {
         add(g, id, title, "Bấm \"Thử\" rồi mới cắm thiết bị vào đúng cổng này.");
     }
     let g = "8. Tải nặng";
     add(g, "cpu", "CPU dưới tải", "Chạy bài tải nặng.");
     add(g, "gpu", "GPU dưới tải", "Chạy bài tải nặng.");
-    if !air {
-        add(g, "fan", "Quạt", "Chạy bài tải nặng.");
-    }
+    add(g, "fan", "Quạt", "Chạy bài tải nặng.");
     add(g, "memory", "Kiểm tra RAM", "Chạy bài tải nặng.");
-    add("5. Ổ SSD", "speed", "Tốc độ SSD", "Chạy bài tải nặng.");
+    add("5. Ổ SSD", "speed", "Tốc độ ổ trong", "Chạy bài tải nặng.");
     let g = "9. Kiểm bằng tay";
     add(g, "speakers", "Loa", "Nghe trái, phải, quét tần số: không rè.");
-    if air {
-        add(g, "keyboard", "Bàn phím (từng phím)", "Bấm mọi phím cho tới khi sáng hết.");
-        add(g, "trackpad", "Bàn di chuột", "Rê phủ kín lưới, bấm, bấm phải.");
-        add(g, "forceclick", "Force click", "Bấm mạnh trên vùng thử.");
+    add(g, "keyboard", "Bàn phím (từng phím)", "Bấm mọi phím cho tới khi sáng hết.");
+    add(g, "trackpad", "Bàn di chuột", "Rê phủ kín lưới, bấm, bấm phải.");
+    add(g, "forceclick", "Force click", "Bấm mạnh trên vùng thử. Đời không có Force Touch: bấm \"Máy không có\".");
+    if c.builtin_display || unknown {
         add(g, "screen", "Màn hình (điểm chết, hở sáng, đều màu)", "Xem từng màu toàn màn hình trong phòng tối.");
-        add(g, "mic", "Micro", "Ghi 3 giây rồi nghe lại.");
-        add(g, "camera", "Camera", "Xem hình trực tiếp.");
-        add(g, "touchid", "Touch ID", "Đặt ngón tay đã đăng ký (người bán, hoặc đăng ký sau khi xóa máy).");
     } else {
-        add(g, "screen", "Cổng xuất hình (màu trên màn gắn ngoài)", "Cắm HDMI/USB-C ra màn hình và xem các màu.");
+        add(g, "screen", "Cổng xuất hình (màu trên màn gắn ngoài)", "Cắm màn hình và xem các màu.");
+    }
+    add(g, "mic", "Micro", "Ghi 3 giây rồi nghe lại.");
+    add(g, "camera", "Camera", "Xem hình trực tiếp.");
+    add(g, "touchid", "Touch ID", "Đặt ngón tay đã đăng ký (người bán, hoặc đăng ký sau khi xóa máy). Đời máy có Touch ID mà không nhận là lỗi.");
+
+    let mut absent: Vec<(&str, &str)> = Vec::new();
+    if !unknown {
+        if !c.fans {
+            absent.push(("fan", "đời máy này không có quạt"));
+        }
+        if !c.laptop {
+            for id in ["keyboard", "trackpad", "forceclick"] {
+                absent.push((id, "máy để bàn, không gắn liền"));
+            }
+        }
+        if !c.mic {
+            absent.push(("mic", "máy không có micro trong"));
+        }
+        if !c.camera {
+            absent.push(("camera", "máy không có camera trong"));
+        }
+        // Không cảm biến nhận được và máy không có chip bảo mật thì không thể có Touch ID.
+        if !c.touch_id && (!c.laptop || (!c.apple_silicon && !c.t2 && !c.t1)) {
+            absent.push(("touchid", "máy không có Touch ID"));
+        }
     }
     for i in v.iter_mut() {
+        if let Some((_, why)) = absent.iter().find(|(id, _)| *id == i.id) {
+            (i.status, i.value, i.note) = (Na, why.to_string(), String::new());
+        }
         i.critical = matches!(i.id.as_str(), "icloud" | "erase" | "memory" | "cpu" | "screen" | "exterior" | "keyboard");
     }
     v
@@ -105,29 +152,38 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     out
 }
 
-/// Mở lại app (sau khi xóa máy) thì ô tháng sản xuất trống: dùng lại số đã nhập.
+/// Mở lại app (sau khi xóa máy) thì các ô nhập trống: dùng lại số đã nhập.
 fn keep_typed(expect: &mut Expect, old: Option<&Session>) {
-    if expect.made.trim().is_empty() {
-        if let Some(o) = old {
-            expect.made = o.expect.made.clone();
+    let Some(o) = old.map(|o| &o.expect) else { return };
+    for (new, old) in [(&mut expect.made, &o.made), (&mut expect.serial, &o.serial), (&mut expect.chip, &o.chip), (&mut expect.ram, &o.ram), (&mut expect.ssd, &o.ssd)] {
+        if new.trim().is_empty() {
+            new.clone_from(old);
         }
     }
 }
 
 impl Session {
-    pub fn new(expect: Expect, dir: &Path) -> Session {
-        let raw = collect::collect();
-        let serial_read = raw.hardware.as_ref().and_then(|h| h["serial_number"].as_str()).unwrap_or("khong-ro").to_string();
-        let machine = raw.hardware.as_ref().map(|h| {
-            let g = |k: &str| h[k].as_str().unwrap_or("?").to_string();
-            format!("{} · {} · {} RAM · {} · macOS {}", g("machine_name"), g("chip_type"), g("physical_memory"), g("machine_model"), raw.os_version.clone().unwrap_or_default())
-        }).unwrap_or_else(|| "không đọc được".into());
+    pub fn new(expect: Expect, dir: &Path, touch_id: bool, step: &dyn Fn(&str)) -> Session {
+        Session::from_raw(collect::collect(touch_id, step), expect, dir)
+    }
+
+    pub fn from_raw(raw: collect::Raw, expect: Expect, dir: &Path) -> Session {
+        let hw = |k: &str| raw.hardware.as_ref().and_then(|h| h[k].as_str()).map(String::from);
+        let serial_read = hw("serial_number").unwrap_or_else(|| "khong-ro".into());
+        let machine = if raw.hardware.is_some() {
+            let g = |k: &str| hw(k).unwrap_or_else(|| "?".into());
+            let chip = hw("chip_type").unwrap_or_else(|| g("cpu_type"));
+            let name = if raw.caps.generation.is_empty() { format!("{} (không nhận ra đời máy)", g("machine_name")) } else { raw.caps.generation.clone() };
+            format!("{name} · {chip} · {} RAM · {} · macOS {}", g("physical_memory"), g("machine_model"), raw.os_version.clone().unwrap_or_default())
+        } else {
+            "không đọc được".into()
+        };
         // Đọc trạng thái lần trước TRƯỚC khi đánh giá, để tháng sản xuất đã nhập không bị mất.
-        let mut s = Session { expect, serial_read, machine, checked_at: sys::now(), items: Vec::new() };
+        let mut s = Session { expect, serial_read, machine, checked_at: sys::now(), items: Vec::new(), caps: raw.caps.clone() };
         let old: Option<Session> = std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok());
         keep_typed(&mut s.expect, old.as_ref());
         let mut items = collect::evaluate(&raw, &s.expect);
-        let extra: Vec<Item> = pending_items(&s.expect.kind).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
+        let extra: Vec<Item> = pending_items(&s.caps).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
         items.extend(extra);
         s.items = merge(items, old.map(|o| o.items).unwrap_or_default().as_slice());
         s
@@ -155,7 +211,8 @@ impl Session {
 
     fn stem(&self) -> String {
         let clean: String = self.serial_read.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-        format!("{}-{clean}", if self.expect.kind == "air" { "MacBookAir" } else { "MacMini" })
+        let family: String = self.caps.family.replace("mini", "Mini").chars().filter(char::is_ascii_alphanumeric).collect();
+        format!("{}-{clean}", if family.is_empty() { "Mac" } else { &family })
     }
 
     fn state_path(&self, dir: &Path) -> PathBuf {
@@ -246,8 +303,8 @@ mod tests {
 
     #[test]
     fn warning_from_typed_month_survives_reopening_blank() {
-        let old = Session { expect: Expect { kind: "mini".into(), made: "12/2024".into(), ..Default::default() }, ..Default::default() };
-        let mut reopened = Expect { kind: "mini".into(), ..Default::default() };
+        let old = Session { expect: Expect { made: "12/2024".into(), ..Default::default() }, ..Default::default() };
+        let mut reopened = Expect::default();
         keep_typed(&mut reopened, Some(&old));
         let mut d = [0u8; 512];
         d[128] = 5;
@@ -265,18 +322,45 @@ mod tests {
         assert_eq!(s.items[0].status, Pass);
     }
 
+    fn status(v: &[Item], id: &str) -> Status {
+        v.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("thiếu {id}")).status
+    }
+
     #[test]
-    fn untouched_pending_items_block_buy() {
-        for kind in ["mini", "air"] {
-            let items = pending_items(kind);
-            assert!(items.iter().all(|i| i.status == NotChecked));
-            assert_eq!(verdict(&items).0, Verdict::Incomplete);
+    fn every_model_family_blocks_buy_until_checked_and_marks_absent_parts() {
+        use crate::fixtures;
+        for name in fixtures::NAMES {
+            let raw = fixtures::raw(name).unwrap();
+            let items = pending_items(&raw.caps);
+            assert!(items.iter().all(|i| matches!(i.status, NotChecked | Status::Na)), "{name}");
+            assert_eq!(verdict(&items).0, Verdict::Incomplete, "{name}");
+        }
+        let of = |n: &str| pending_items(&fixtures::raw(n).unwrap().caps);
+        for id in ["keyboard", "trackpad", "camera", "mic", "touchid"] {
+            assert_eq!(status(&of("mini"), id), Status::Na, "{id}");
+            assert_eq!(status(&of("air"), id), NotChecked, "{id}");
+        }
+        assert_eq!(status(&of("air"), "fan"), Status::Na);
+        assert_eq!(status(&of("mini"), "fan"), NotChecked);
+        assert_eq!(status(&of("imac"), "camera"), NotChecked);
+        assert_eq!(status(&of("intel"), "touchid"), Status::Na);
+    }
+
+    /// Máy nào cũng phải ra báo cáo; số giả lập "khỏe" thì không được tự dưng có LỖI.
+    #[test]
+    fn healthy_fixtures_have_no_failures() {
+        use crate::fixtures;
+        for name in fixtures::NAMES {
+            let s = Session::from_raw(fixtures::raw(name).unwrap(), Expect::default(), Path::new("/nonexistent"));
+            let bad: Vec<_> = s.items.iter().filter(|i| i.status == Status::Fail).collect();
+            assert!(bad.is_empty(), "{name}: {bad:?}");
+            assert_eq!(verdict(&s.items).0, Verdict::Incomplete, "{name}");
         }
     }
 
     #[test]
     fn html_escapes_and_shows_unchecked() {
-        let h = session(pending_items("mini")).html();
+        let h = session(pending_items(&Caps::default())).html();
         assert!(h.contains("&lt;m&gt;") && h.contains("CHƯA KIỂM") && !h.contains("class=p>"));
     }
 }
