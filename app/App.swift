@@ -25,8 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        model.autostart = env["KT_AUTOSTART"] == "1"
         model.detect()
-        if env["KT_AUTOSTART"] == "1" { model.start() }
     }
 
     /// Không có menu Sửa thì ⌘V không dán được vào ô nhập.

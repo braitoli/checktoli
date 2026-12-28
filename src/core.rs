@@ -90,7 +90,10 @@ impl App {
             Some(r) => r.os_version.clone(),
             None => sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
         };
-        json!({ "family": get("machine_name"), "generation": generation, "model": get("machine_model"), "chip": chip,
+        let serial = if get("serial_number").is_empty() { "khong-ro".into() } else { get("serial_number") };
+        let caps = models::caps(&models::Detected { hardware: hw.as_ref(), ibridge: None, touch_id: false, tb_ports: 0, generation: None });
+        let saved = crate::session::saved_expect(&self.dir, &caps, &serial);
+        json!({ "saved": saved, "family": get("machine_name"), "generation": generation, "model": get("machine_model"), "chip": chip,
             "ram": get("physical_memory"), "serial": get("serial_number"), "os": os.unwrap_or_default(),
             "diskGb": bytes.map(crate::collect::nominal_gb) })
     }

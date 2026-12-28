@@ -28,6 +28,8 @@ struct Report: Decodable {
 struct Detected: Decodable {
     let family, generation, model, chip, ram, serial, os: String
     let diskGb: Int?
+    /// Thông tin tin rao đã nhập lần trước cho máy này
+    let saved: [String: String]
 }
 
 struct Progress: Decodable {

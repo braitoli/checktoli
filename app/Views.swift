@@ -105,6 +105,9 @@ struct StartView: View {
                 }
                 Card {
                     Text("So với tin rao (không bắt buộc)").font(.headline)
+                    if model.detected?.saved.values.contains(where: { !$0.isEmpty }) == true {
+                        Text("Đã điền sẵn từ lần kiểm trước của máy này. Sai thì sửa hoặc xóa.").font(.caption).foregroundColor(.secondary)
+                    }
                     field("Serial trên hộp hoặc đáy máy", "vd C02XXXXXXXXX", $model.serial)
                     field("Chip", "vd M2 Pro, i5", $model.chip)
                     field("RAM (GB)", "vd 16", $model.ram)
@@ -112,6 +115,7 @@ struct StartView: View {
                     field("Tháng sản xuất", "MM/YYYY", $model.made)
                 }
                 Button("Bắt đầu kiểm tra") { model.start() }.buttonStyle(BigButton()).keyboardShortcut(.defaultAction)
+                    .disabled(model.detected == nil)
             }
             .frame(maxWidth: 560)
             .padding(32)

@@ -19,6 +19,7 @@ final class Model: ObservableObject {
     @Published var ssd = ""
     @Published var made = ""
     @Published var message = ""
+    var autostart = false
     private var timer: Timer?
     private var scanId = 0
 
@@ -65,7 +66,15 @@ final class Model: ObservableObject {
     }
 
     func detect() {
-        Core.call(Detected.self, "detect") { self.detected = $0 }
+        Core.call(Detected.self, "detect") { d in
+            self.serial = d.saved["serial"] ?? ""
+            self.chip = d.saved["chip"] ?? ""
+            self.ram = d.saved["ram"] ?? ""
+            self.ssd = d.saved["ssd"] ?? ""
+            self.made = d.saved["made"] ?? ""
+            self.detected = d
+            if self.autostart { self.autostart = false; self.start() }
+        }
     }
 
     func start() {

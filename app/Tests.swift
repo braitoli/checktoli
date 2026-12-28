@@ -288,7 +288,14 @@ private func audioDevice(input: Bool) -> (name: String, builtIn: Bool) {
     _ = read(device, kAudioObjectPropertyName, &name)
     _ = read(device, kAudioDevicePropertyTransportType, &transport)
     let text = name?.takeRetainedValue() as String? ?? "không rõ tên"
-    return (text, transport == kAudioDeviceTransportTypeBuiltIn && !text.lowercased().contains("headphone"))
+    // Tai nghe cắm giắc vẫn là thiết bị trong máy: nhận ra qua nguồn dữ liệu, không qua tên (tên được dịch).
+    var source = UInt32(0)
+    var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource,
+        mScope: input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput, mElement: 0)
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    _ = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &source)
+    let external: [UInt32] = [0x6864_706e, 0x656d_6963] // "hdpn", "emic"
+    return (text, transport == kAudioDeviceTransportTypeBuiltIn && !external.contains(source))
 }
 
 private struct DeviceLine: View {
@@ -400,8 +407,11 @@ private final class CameraView: NSView {
     /// Khung nhìn có thể chưa có kích thước lúc camera mở xong.
     override func layout() {
         super.layout()
-        preview?.frame = bounds
+        preview?.frame = previewFrame
     }
+
+    /// Chừa dòng chữ ở đáy, để hình không che tên camera và hướng dẫn.
+    private var previewFrame: NSRect { NSRect(x: 0, y: 28, width: bounds.width, height: max(bounds.height - 28, 0)) }
 
     override func viewDidMoveToWindow() {
         guard window != nil else { session.stopRunning(); return }
@@ -414,14 +424,17 @@ private final class CameraView: NSView {
     }
     private func open(_ ok: Bool) {
         // Chỉ lấy camera trong máy, không lấy webcam ngoài hay iPhone.
-        let builtIn = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first
+        let builtIn = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first {
+            if #available(macOS 13.0, *) { return !$0.isContinuityCamera }
+            return true
+        }
         guard ok, let device = builtIn, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
             label.stringValue = ok ? "Không tìm thấy camera trong máy." : "Chưa được cấp quyền camera."
             return
         }
         session.addInput(input)
         let preview = AVCaptureVideoPreviewLayer(session: session)
-        preview.frame = bounds
+        preview.frame = previewFrame
         self.preview = preview
         preview.videoGravity = .resizeAspect
         layer?.addSublayer(preview)

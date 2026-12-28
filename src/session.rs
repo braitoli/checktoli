@@ -158,14 +158,11 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     out
 }
 
-/// Mở lại app (sau khi xóa máy) thì dùng lại tháng sản xuất đã nhập, vì có cảnh báo dựa vào nó.
-/// Các ô khác không tự phục hồi: nhập sai rồi xóa đi thì phải mất thật.
-fn keep_typed(expect: &mut Expect, old: Option<&Session>) {
-    if expect.made.trim().is_empty() {
-        if let Some(o) = old {
-            expect.made.clone_from(&o.expect.made);
-        }
-    }
+/// Thông tin tin rao đã nhập lần trước cho đúng máy này. Màn hình đầu điền sẵn để người kiểm
+/// nhìn thấy: giữ nguyên thì dùng tiếp (lỗi lệch cấu hình không tự mất sau khi mở lại), xóa thì mất thật.
+pub fn saved_expect(dir: &Path, caps: &Caps, serial: &str) -> Expect {
+    let s = Session { serial_read: serial.into(), caps: caps.clone(), ..Default::default() };
+    std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()).map(|s| s.expect).unwrap_or_default()
 }
 
 impl Session {
@@ -184,10 +181,8 @@ impl Session {
         } else {
             "không đọc được".into()
         };
-        // Đọc trạng thái lần trước TRƯỚC khi đánh giá, để tháng sản xuất đã nhập không bị mất.
         let mut s = Session { expect, serial_read, machine, checked_at: sys::now(), items: Vec::new(), caps: raw.caps.clone() };
         let old: Option<Session> = std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        keep_typed(&mut s.expect, old.as_ref());
         let mut items = collect::evaluate(&raw, &s.expect);
         let extra: Vec<Item> = pending_items(&s.caps).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
         items.extend(extra);
@@ -309,19 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn warning_from_typed_month_survives_reopening_blank() {
-        let old = Session { expect: Expect { made: "12/2024".into(), ..Default::default() }, ..Default::default() };
-        let mut reopened = Expect::default();
-        keep_typed(&mut reopened, Some(&old));
-        let mut d = [0u8; 512];
-        d[128] = 5;
-        let raw = collect::Raw { smart: Some(crate::iokit::parse_smart(&d)), today: Some(crate::reset::days_from_civil(2026, 12, 28)), ..Default::default() };
-        let mut v = Vec::new();
-        crate::reset::evaluate(&mut v, &raw, &reopened);
-        assert_eq!(v.iter().find(|i| i.id == "x_ssd_new").unwrap().status, Warn);
-    }
-
-    #[test]
     fn state_from_v010_still_loads() {
         let old = r#"{"expect":{"kind":"air","serial":""},"serial_read":"X","machine":"m","checked_at":"t",
             "items":[{"id":"screen","group":"g","title":"t","status":"pass","value":"v","note":"","critical":true}]}"#;
@@ -387,11 +369,21 @@ mod tests {
     }
 
     #[test]
-    fn cleared_listing_fields_stay_cleared() {
-        let old = Session { expect: Expect { serial: "SAI".into(), ram: "8".into(), ..Default::default() }, ..Default::default() };
-        let mut new = Expect::default();
-        keep_typed(&mut new, Some(&old));
-        assert!(new.serial.is_empty() && new.ram.is_empty());
+    fn mismatch_survives_reopening_and_cleared_fields_stay_cleared() {
+        let dir = std::env::temp_dir().join(format!("kt-test-{}", std::process::id()));
+        let raw = || crate::fixtures::raw("air").unwrap();
+        let typed = Expect { serial: "SAI".into(), ram: "8".into(), made: "03/2024".into(), ..Default::default() };
+        Session::from_raw(raw(), typed, &dir).save(&dir).unwrap();
+        let prefill = saved_expect(&dir, &raw().caps, "GIALAP-AIR");
+        assert_eq!((prefill.serial.as_str(), prefill.ram.as_str(), prefill.made.as_str()), ("SAI", "8", "03/2024"));
+        let again = Session::from_raw(raw(), prefill, &dir);
+        for id in ["serial", "ram"] {
+            assert_eq!(status(&again.items, id), Status::Fail, "{id}");
+        }
+        Session::from_raw(raw(), Expect::default(), &dir).save(&dir).unwrap();
+        assert!(saved_expect(&dir, &raw().caps, "GIALAP-AIR").ram.is_empty());
+        assert_eq!(status(&Session::from_raw(raw(), Expect::default(), &dir).items, "ram"), Status::Info);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
