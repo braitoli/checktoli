@@ -68,6 +68,9 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
     for (id, title) in &ports {
         add(g, id, title, "Bấm \"Thử\" rồi mới cắm thiết bị vào đúng cổng này.");
     }
+    if !c.apple_silicon && !unknown {
+        add("2. Khóa máy", "firmware", "Mật khẩu firmware (Intel)", "Bấm \"Kiểm tra nâng cao\", hoặc giữ phím Option lúc bật máy.");
+    }
     let g = "8. Tải nặng";
     add(g, "cpu", "CPU dưới tải", "Chạy bài tải nặng.");
     add(g, "gpu", "GPU dưới tải", "Chạy bài tải nặng.");
@@ -118,6 +121,9 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
     v
 }
 
+/// Giao diện dựa vào chữ "người kiểm" để hiện nút bỏ chấm.
+const BY_HAND_NA: &str = "người kiểm xác nhận máy không có";
+
 /// Mục phụ thuộc trạng thái hiện tại: không bao giờ lấy lại từ lần chạy trước.
 const ALWAYS_FRESH: &[&str] = &["activation_lock", "mdm", "hosts", "model", "chip", "ram", "ssd_size", "serial"];
 
@@ -152,12 +158,12 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     out
 }
 
-/// Mở lại app (sau khi xóa máy) thì các ô nhập trống: dùng lại số đã nhập.
+/// Mở lại app (sau khi xóa máy) thì dùng lại tháng sản xuất đã nhập, vì có cảnh báo dựa vào nó.
+/// Các ô khác không tự phục hồi: nhập sai rồi xóa đi thì phải mất thật.
 fn keep_typed(expect: &mut Expect, old: Option<&Session>) {
-    let Some(o) = old.map(|o| &o.expect) else { return };
-    for (new, old) in [(&mut expect.made, &o.made), (&mut expect.serial, &o.serial), (&mut expect.chip, &o.chip), (&mut expect.ram, &o.ram), (&mut expect.ssd, &o.ssd)] {
-        if new.trim().is_empty() {
-            new.clone_from(old);
+    if expect.made.trim().is_empty() {
+        if let Some(o) = old {
+            expect.made.clone_from(&o.expect.made);
         }
     }
 }
@@ -202,9 +208,10 @@ impl Session {
 
     /// Người kiểm chấm một mục.
     pub fn mark(&mut self, id: &str, status: Status, value: &str) {
-        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+        // Mục bắt buộc không được gạt đi bằng "máy không có".
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id && !(i.critical && status == Status::Na)) {
             i.status = status;
-            i.value = value.to_string();
+            i.value = if status == Status::Na { BY_HAND_NA.to_string() } else { value.to_string() };
             i.note = i.note.trim_start_matches("(lần chạy trước) ").to_string();
         }
     }
@@ -356,6 +363,35 @@ mod tests {
             assert!(bad.is_empty(), "{name}: {bad:?}");
             assert_eq!(verdict(&s.items).0, Verdict::Incomplete, "{name}");
         }
+    }
+
+    #[test]
+    fn critical_items_cannot_be_waved_away() {
+        let mut s = session(pending_items(&Caps::default()));
+        for id in ["icloud", "erase", "exterior", "screen", "keyboard"] {
+            s.mark(id, Status::Na, "0/64 phím");
+            assert_eq!(status(&s.items, id), NotChecked, "{id}");
+        }
+        s.mark("trackpad", Status::Na, "0/112 ô");
+        let t = s.items.iter().find(|i| i.id == "trackpad").unwrap();
+        assert_eq!((t.status, t.value.as_str()), (Status::Na, BY_HAND_NA));
+    }
+
+    #[test]
+    fn firmware_result_survives_rescan() {
+        let intel = crate::fixtures::raw("intel").unwrap().caps;
+        let mut before = session(pending_items(&intel));
+        before.mark("firmware", Status::Fail, "Yes");
+        let after = merge(pending_items(&intel), &before.items);
+        assert_eq!(status(&after, "firmware"), Status::Fail);
+    }
+
+    #[test]
+    fn cleared_listing_fields_stay_cleared() {
+        let old = Session { expect: Expect { serial: "SAI".into(), ram: "8".into(), ..Default::default() }, ..Default::default() };
+        let mut new = Expect::default();
+        keep_typed(&mut new, Some(&old));
+        assert!(new.serial.is_empty() && new.ram.is_empty());
     }
 
     #[test]

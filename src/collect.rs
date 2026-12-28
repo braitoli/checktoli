@@ -236,43 +236,62 @@ pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
     v
 }
 
+fn first_number(s: &str) -> Option<u64> {
+    s.split(|c: char| !c.is_ascii_digit()).find(|w| !w.is_empty())?.parse().ok()
+}
+
+/// Dòng chip: "M3 Pro" (đúng cả hậu tố) hoặc "i5", "Xeon"... của Intel. Không thấy thì None.
+fn chip_family(s: &str) -> Option<String> {
+    let s = s.to_lowercase();
+    let words: Vec<&str> = s.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    for (i, w) in words.iter().enumerate() {
+        if w.len() == 2 && w.starts_with('m') && w.as_bytes()[1].is_ascii_digit() {
+            let suffix = words.get(i + 1).filter(|x| matches!(**x, "pro" | "max" | "ultra"));
+            return Some(suffix.map_or(w.to_string(), |x| format!("{w} {x}")));
+        }
+        if matches!(*w, "i3" | "i5" | "i7" | "i9" | "xeon") {
+            return Some(w.to_string());
+        }
+    }
+    None
+}
+
+fn chip_matches(machine: &str, want: &str) -> Option<bool> {
+    let want = chip_family(want)?;
+    Some(chip_family(machine) == Some(want))
+}
+
 fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     const G: &str = "1. Nhận dạng";
     let hw = |k: &str| raw.hardware.as_ref().and_then(|h| s(h, k)).map(str::to_string);
-    // Ô tin rao để trống: chỉ hiện số đọc được, không chấm.
-    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, want: &str, ok: &dyn Fn(&str, &str) -> bool| {
+    // Ô tin rao để trống: chỉ hiện số đọc được, không chấm. `ok` trả None khi không hiểu ô nhập.
+    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, want: &str, ok: &dyn Fn(&str, &str) -> Option<bool>| {
         let want = want.trim();
         v.push(match val {
             Some(x) if want.is_empty() => item(G, id, title, Info, x, "Đối chiếu với tin rao và hóa đơn."),
-            Some(x) if ok(&x, want) => item(G, id, title, Pass, x, "Khớp thông tin đã nhập.").crit(),
-            Some(x) => item(G, id, title, Fail, x, format!("Tin rao ghi: {want}. Không khớp.")).crit(),
+            Some(x) => match ok(&x, want) {
+                Some(true) => item(G, id, title, Pass, x, "Khớp thông tin đã nhập.").crit(),
+                Some(false) => item(G, id, title, Fail, x, format!("Tin rao ghi: {want}. Không khớp.")).crit(),
+                None => item(G, id, title, NotChecked, x, format!("Không hiểu \"{want}\": bấm Sửa thông tin tin rao rồi nhập lại.")),
+            },
             None => item(G, id, title, NotChecked, "không đọc được", "").crit(),
         });
     };
     let model = hw("machine_name").map(|n| format!("{n} ({})", hw("machine_model").unwrap_or_default()));
-    check(v, "model", "Dòng máy", model, "", &|_, _| true);
+    check(v, "model", "Dòng máy", model, "", &|_, _| Some(true));
     let chip = hw("chip_type").or_else(|| {
         hw("cpu_type").map(|c| match hw("current_processor_speed") {
             Some(speed) => format!("{c} {speed}"),
             None => c,
         })
     });
-    let squash = |x: &str| x.to_lowercase().replace("apple", "").split_whitespace().collect::<Vec<_>>().join(" ");
-    let exact_or_part = |x: &str, want: &str| {
-        let (x, want) = (squash(x), squash(want));
-        // "M3" không được khớp "M3 Pro".
-        if x.starts_with('m') { x == want } else { x.contains(&want) }
-    };
-    check(v, "chip", "Chip", chip, &exp.chip, &exact_or_part);
-    let gb = |x: &str| x.split_whitespace().next().unwrap_or_default().to_string();
-    check(v, "ram", "RAM", hw("physical_memory"), &exp.ram, &|x, want| gb(x) == gb(want.trim_end_matches("GB").trim_end_matches("gb")));
+    check(v, "chip", "Chip", chip, &exp.chip, &chip_matches);
+    check(v, "ram", "RAM", hw("physical_memory"), &exp.ram, &|x, want| Some(first_number(x)? == first_number(want)?));
     check(v, "ssd_size", "Dung lượng ổ trong", raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &exp.ssd, &|x, want| {
-        let want = want.to_lowercase().replace(' ', "");
-        let want = match want.strip_suffix("tb") {
-            Some(t) => t.parse::<u64>().ok().map(|t| t * 1000),
-            None => want.trim_end_matches("gb").parse().ok(),
-        };
-        want.is_some_and(|w| gb(x) == w.to_string())
+        let n = first_number(want)?;
+        let gb = if want.to_lowercase().contains('t') { n * 1000 } else { n };
+        // Người bán ghi 500 hay 512 đều là một cỡ ổ.
+        (32..=64000).contains(&gb).then(|| first_number(x) == Some(nominal_gb(gb * 1_000_000_000)))
     });
     let serial = hw("serial_number");
     let want = exp.serial.trim().to_uppercase();
@@ -582,6 +601,29 @@ mod tests {
         assert_eq!(status(&evaluate(&pro, &Expect { chip: "M4".into(), ..Default::default() }), "chip"), Fail);
         assert_eq!(ratio(Some(4200), Some(5000)), Some(84));
         assert_eq!(ratio(Some(100), Some(4563)), None);
+    }
+
+    #[test]
+    fn listing_text_never_causes_false_failure() {
+        let intel = "Quad-Core Intel Core i5 2.4 GHz";
+        for want in ["i5", "Intel i5", "i5-8259U", "Core i5 2.4GHz"] {
+            assert_eq!(chip_matches(intel, want), Some(true), "{want}");
+        }
+        assert_eq!(chip_matches(intel, "i7"), Some(false));
+        assert_eq!(chip_matches("Apple M4 Pro", "m4 pro"), Some(true));
+        assert_eq!(chip_matches("Apple M4 Pro", "M4"), Some(false));
+        assert_eq!(chip_matches(intel, "2.4GHz"), None);
+        let (raw, mut exp) = mini();
+        for (ssd, ram) in [("256GB SSD", "16Gb"), ("250", "16 GB RAM")] {
+            (exp.ssd, exp.ram) = (ssd.into(), ram.into());
+            let v = evaluate(&raw, &exp);
+            assert_eq!((status(&v, "ssd_size"), status(&v, "ram")), (Pass, Pass), "{ssd} {ram}");
+        }
+        (exp.ssd, exp.ram, exp.chip) = ("lớn".into(), "nhiều".into(), "xịn".into());
+        let v = evaluate(&raw, &exp);
+        for id in ["ssd_size", "ram", "chip"] {
+            assert_eq!(status(&v, id), NotChecked, "{id}");
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import AppKit
 import LocalAuthentication
 import SwiftUI
@@ -23,7 +24,7 @@ struct TestSheet: View {
             HStack {
                 Button("Đóng") { model.test = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Máy không có") { done("na") }
+                if !item.critical { Button("Máy không có") { done("na") } }
                 Button { done("fail") } label: { Label("Lỗi", systemImage: "xmark.octagon.fill") }
                 Button { done("warn") } label: { Label("Cảnh báo", systemImage: "exclamationmark.triangle.fill") }
                 Button { done("pass") } label: { Label("Đạt", systemImage: "checkmark.circle.fill") }.disabled(!canPass)
@@ -44,8 +45,8 @@ struct TestSheet: View {
         case "trackpad": PadTest(result: $result, force: false)
         case "forceclick": PadTest(result: $result, force: true)
         case "screen": ScreenTest(result: $result)
-        case "speakers": SpeakerTest()
-        case "mic": MicTest(result: $result)
+        case "speakers": SpeakerTest(canPass: $canPass)
+        case "mic": MicTest(result: $result, canPass: $canPass)
         case "camera": CameraTest()
         case "touchid": TouchTest(result: $result)
         default: PortTest(id: item.id, result: $result) { model.mark(item.id, "pass", $0); model.test = nil }
@@ -272,10 +273,41 @@ private final class Tone {
     func stop() { player.stop(); engine.stop() }
 }
 
+/// Thiết bị âm thanh đang dùng: thử trên tai nghe hay loa ngoài thì không nói gì về máy.
+private func audioDevice(input: Bool) -> (name: String, builtIn: Bool) {
+    func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        var size = UInt32(MemoryLayout<T>.size)
+        return withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) == noErr }
+    }
+    var device = AudioObjectID(0)
+    let which = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
+    guard read(AudioObjectID(kAudioObjectSystemObject), which, &device), device != 0 else { return ("không có thiết bị", false) }
+    var name: Unmanaged<CFString>?
+    var transport = UInt32(0)
+    _ = read(device, kAudioObjectPropertyName, &name)
+    _ = read(device, kAudioDevicePropertyTransportType, &transport)
+    let text = name?.takeRetainedValue() as String? ?? "không rõ tên"
+    return (text, transport == kAudioDeviceTransportTypeBuiltIn && !text.lowercased().contains("headphone"))
+}
+
+private struct DeviceLine: View {
+    let device: (name: String, builtIn: Bool)
+    var body: some View {
+        Label("Đang dùng: \(device.name)" + (device.builtIn ? "" : ". Đây không phải thiết bị trong máy: rút tai nghe, chọn thiết bị trong máy ở Cài đặt > Âm thanh rồi mở lại."),
+              systemImage: device.builtIn ? "checkmark.circle" : "exclamationmark.triangle.fill")
+            .foregroundColor(device.builtIn ? .secondary : .orange)
+            .multilineTextAlignment(.center)
+    }
+}
+
 struct SpeakerTest: View {
+    @Binding var canPass: Bool
     @State private var tone = Tone()
+    @State private var device = audioDevice(input: false)
     var body: some View {
         VStack(spacing: 14) {
+            DeviceLine(device: device)
             Text("Chỉnh âm lượng khoảng 70%. Nghe từng bên: không rè, không mất tiếng.")
             HStack {
                 Button("Loa trái") { tone.play(pan: -1, from: 440, to: 440, seconds: 1.2) }
@@ -285,6 +317,7 @@ struct SpeakerTest: View {
             }
             .controlSize(.large)
         }
+        .onAppear { device = audioDevice(input: false); canPass = device.builtIn }
         .onDisappear { tone.stop() }
     }
 }
@@ -342,14 +375,17 @@ private final class Recorder: ObservableObject {
 
 struct MicTest: View {
     @Binding var result: String
+    @Binding var canPass: Bool
     @StateObject private var mic = Recorder()
+    @State private var device = audioDevice(input: true)
     var body: some View {
         VStack(spacing: 14) {
+            DeviceLine(device: device)
             Text(mic.state)
             ProgressView(value: Double(min(mic.level * 2, 1))).frame(width: 360)
             Button("Ghi 3 giây rồi nghe lại") { mic.record { result = "Đã ghi và phát lại" } }.controlSize(.large)
         }
-        .onAppear { mic.start() }
+        .onAppear { device = audioDevice(input: true); canPass = device.builtIn; mic.start() }
         .onDisappear { mic.stop() }
     }
 }
@@ -359,6 +395,13 @@ struct MicTest: View {
 private final class CameraView: NSView {
     private let session = AVCaptureSession()
     private let label = NSTextField(labelWithString: "Đang mở camera…")
+    private var preview: CALayer?
+
+    /// Khung nhìn có thể chưa có kích thước lúc camera mở xong.
+    override func layout() {
+        super.layout()
+        preview?.frame = bounds
+    }
 
     override func viewDidMoveToWindow() {
         guard window != nil else { session.stopRunning(); return }
@@ -370,16 +413,20 @@ private final class CameraView: NSView {
         }
     }
     private func open(_ ok: Bool) {
-        guard ok, let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
-            label.stringValue = ok ? "Không tìm thấy camera." : "Chưa được cấp quyền camera."
+        // Chỉ lấy camera trong máy, không lấy webcam ngoài hay iPhone.
+        let builtIn = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first
+        guard ok, let device = builtIn, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            label.stringValue = ok ? "Không tìm thấy camera trong máy." : "Chưa được cấp quyền camera."
             return
         }
         session.addInput(input)
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.frame = bounds
+        self.preview = preview
         preview.videoGravity = .resizeAspect
         layer?.addSublayer(preview)
-        label.stringValue = "Hình phải rõ, không sọc, không đốm; đèn xanh cạnh camera sáng."
+        needsLayout = true
+        label.stringValue = "\(device.localizedName): hình phải rõ, không sọc, không đốm; đèn xanh cạnh camera sáng."
         DispatchQueue.global().async { self.session.startRunning() }
     }
 }

@@ -264,6 +264,7 @@ struct OverviewView: View {
                     Text("Việc tiếp theo").font(.headline)
                     HStack {
                         Button { model.rescan() } label: { Label("Quét lại", systemImage: "arrow.clockwise") }.disabled(model.busy)
+                        Button { model.screen = .start } label: { Label("Sửa thông tin tin rao", systemImage: "pencil") }.disabled(model.busy)
                         Button { model.send("admin") } label: { Label("Kiểm tra nâng cao (cần mật khẩu admin)", systemImage: "key") }
                         Button { model.section = "report" } label: { Label("Xuất báo cáo", systemImage: "square.and.arrow.up") }
                     }
@@ -402,7 +403,9 @@ struct ItemRow: View {
                         Button("Đạt") { model.mark(item.id, "pass") }
                         Button("Cảnh báo") { model.mark(item.id, "warn") }
                         Button("Lỗi") { model.mark(item.id, "fail") }
-                        Button("Máy không có bộ phận này") { model.mark(item.id, "na", "người kiểm xác nhận máy không có") }
+                        if !item.critical {
+                            Button("Máy không có bộ phận này") { model.mark(item.id, "na") }
+                        }
                         Button("Bỏ chấm") { model.mark(item.id, "not_checked") }
                     }
                     .frame(width: 84)
