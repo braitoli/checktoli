@@ -1,0 +1,419 @@
+//! Thu thập dữ liệu (chỉ đọc) và đánh giá. Phần đánh giá nhận `Raw` nên test được bằng dữ liệu giả.
+use crate::iokit::{self, Smart};
+use crate::model::{item, Item, Status, Status::*};
+use crate::sys;
+use serde::Deserialize;
+use serde_json::Value;
+
+/// Thông tin người mua nhập: để đối chiếu với tin rao và vỏ hộp.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+pub struct Expect {
+    /// "mini" (Mac mini M4) hoặc "air" (MacBook Air M3)
+    pub kind: String,
+    pub serial: String,
+}
+
+impl Expect {
+    pub fn chip(&self) -> &'static str {
+        if self.kind == "air" { "M3" } else { "M4" }
+    }
+    pub fn model_name(&self) -> &'static str {
+        if self.kind == "air" { "MacBook Air" } else { "Mac mini" }
+    }
+}
+
+#[derive(Default)]
+pub struct Battery {
+    pub cycles: Option<i64>,
+    pub max_capacity: Option<i64>,
+    pub condition: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Raw {
+    pub hardware: Option<Value>,
+    pub power: Option<Vec<Value>>,
+    pub disk_bytes: Option<u64>,
+    pub smart_status: Option<String>,
+    pub smart: Option<Smart>,
+    pub ibridge: Option<Value>,
+    /// Kết quả `profiles status -type enrollment`
+    pub enrollment: Option<String>,
+    pub hosts: Option<String>,
+    /// Tên file panic; `None` = không đọc được thư mục log
+    pub panics: Option<Vec<String>>,
+    /// (ngày thiết lập macOS, số ngày đã qua)
+    pub setup: Option<(String, u64)>,
+    pub os_version: Option<String>,
+    pub wifi: Option<Vec<Value>>,
+    pub bluetooth: Option<Vec<Value>>,
+}
+
+pub fn collect() -> Raw {
+    let disk = sys::plist_out("/usr/sbin/diskutil", &["info", "-plist", "disk0"]).and_then(|p| p.into_dictionary());
+    Raw {
+        hardware: sys::profiler("SPHardwareDataType").and_then(|v| v.into_iter().next()),
+        power: sys::profiler("SPPowerDataType"),
+        disk_bytes: disk.as_ref().and_then(|d| d.get("TotalSize")).and_then(|v| v.as_unsigned_integer()),
+        smart_status: disk.as_ref().and_then(|d| d.get("SMARTStatus")).and_then(|v| v.as_string()).map(String::from),
+        smart: iokit::nvme_smart(),
+        ibridge: sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next()),
+        enrollment: sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20),
+        hosts: std::fs::read_to_string("/etc/hosts").ok(),
+        panics: panic_logs(),
+        setup: setup_date(),
+        os_version: sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
+        wifi: sys::profiler("SPAirPortDataType"),
+        bluetooth: sys::profiler("SPBluetoothDataType"),
+    }
+}
+
+/// File panic của hệ thống (không đụng tới thư mục người dùng).
+fn panic_logs() -> Option<Vec<String>> {
+    let base = "/Library/Logs/DiagnosticReports";
+    let mut names = Vec::new();
+    for dir in [base.to_string(), format!("{base}/Retired")] {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) if dir.ends_with("Retired") => continue,
+            Err(_) => return None,
+        };
+        names.extend(entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is_panic(n)));
+    }
+    Some(names)
+}
+
+pub fn is_panic(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.ends_with(".panic") || n.starts_with("panic-") || n.starts_with("panic_") || n.starts_with("kernel_") || n.ends_with(".gpurestart")
+}
+
+fn setup_date() -> Option<(String, u64)> {
+    let m = std::fs::metadata("/private/var/db/.AppleSetupDone").ok()?.modified().ok()?;
+    let secs = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let date = sys::stdout("/bin/date", &["-r", &secs.to_string(), "+%d/%m/%Y"], 5)?;
+    Some((date.trim().into(), m.elapsed().ok()?.as_secs() / 86400))
+}
+
+fn s<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
+    path.split('/').try_fold(v, |v, k| v.get(k))?.as_str()
+}
+
+fn section<'a>(v: &'a Option<Vec<Value>>, name: &str) -> Option<&'a Value> {
+    v.as_ref()?.iter().find(|x| x["_name"] == name)
+}
+
+/// Dung lượng SSD danh nghĩa (GB) gần nhất.
+fn nominal_gb(bytes: u64) -> u64 {
+    let gb = bytes as f64 / 1e9;
+    [128, 256, 512, 1000, 2000, 4000, 8000]
+        .into_iter()
+        .min_by(|a, b| (*a as f64 - gb).abs().total_cmp(&(*b as f64 - gb).abs()))
+        .unwrap()
+}
+
+pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
+    let mut v = Vec::new();
+    identity(&mut v, raw, exp);
+    locks(&mut v, raw);
+    security(&mut v, raw);
+    battery(&mut v, raw, exp);
+    ssd(&mut v, raw);
+    history(&mut v, raw);
+    radios(&mut v, raw);
+    v
+}
+
+fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
+    const G: &str = "1. Nhận dạng";
+    let hw = |k: &str| raw.hardware.as_ref().and_then(|h| s(h, k)).map(str::to_string);
+    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, ok: &dyn Fn(&str) -> bool, want: &str| {
+        v.push(match val {
+            Some(x) => {
+                let st = if ok(&x) { Pass } else { Fail };
+                let note = if st == Pass { String::new() } else { format!("Tin rao / yêu cầu: {want}. Không khớp.") };
+                item(G, id, title, st, x, note)
+            }
+            None => item(G, id, title, NotChecked, "không đọc được", ""),
+        }
+        .crit());
+    };
+    check(v, "model", "Dòng máy", hw("machine_name").map(|n| format!("{n} ({})", hw("machine_model").unwrap_or_default())),
+        &|x| x.starts_with(exp.model_name()), exp.model_name());
+    let chip = exp.chip();
+    check(v, "chip", "Chip", hw("chip_type"), &|x| x == format!("Apple {chip}"), &format!("Apple {chip}"));
+    check(v, "ram", "RAM", hw("physical_memory"), &|x| x == "16 GB", "16 GB");
+    check(v, "ssd_size", "Dung lượng SSD", raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &|x| x == "256 GB", "256 GB");
+    let serial = hw("serial_number");
+    let want = exp.serial.trim().to_uppercase();
+    v.push(match (&serial, want.is_empty()) {
+        (Some(x), false) if x.to_uppercase() == want => item(G, "serial", "Số serial", Pass, x.clone(), "Khớp serial đã nhập."),
+        (Some(x), false) => item(G, "serial", "Số serial", Fail, x.clone(), format!("KHÁC serial trên hộp / tin rao ({want}).")),
+        (Some(x), true) => item(G, "serial", "Số serial", NotChecked, x.clone(), "Chưa nhập serial trên hộp hoặc đáy máy để đối chiếu."),
+        (None, _) => item(G, "serial", "Số serial", NotChecked, "không đọc được", ""),
+    }
+    .crit());
+    if let Some(m) = hw("model_number") {
+        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", Pass, m.clone(),
+            if m.starts_with('F') { "Bắt đầu bằng F: máy tân trang (refurbished) của Apple." }
+            else if m.starts_with('N') { "Bắt đầu bằng N: máy thay thế do bảo hành (replacement)." }
+            else if m.starts_with('M') { "Bắt đầu bằng M: máy bán lẻ." }
+            else { "Thông tin tham khảo." }));
+    }
+}
+
+fn locks(v: &mut Vec<Item>, raw: &Raw) {
+    const G: &str = "2. Khóa máy";
+    let hw = raw.hardware.as_ref();
+    v.push(match hw.and_then(|h| s(h, "activation_lock_status")) {
+        Some("activation_lock_disabled") => item(G, "activation_lock", "Activation Lock", Pass, "Tắt", ""),
+        Some("activation_lock_enabled") => item(G, "activation_lock", "Activation Lock", Fail, "ĐANG BẬT",
+            "Người bán phải tắt Tìm (Find My) và đăng xuất iCloud, rồi chạy lại. Không trả tiền khi còn khóa."),
+        other => item(G, "activation_lock", "Activation Lock", NotChecked, other.unwrap_or("không đọc được"), ""),
+    }
+    .crit());
+    let line = |key: &str| {
+        raw.enrollment.as_deref()?.lines().find_map(|l| l.trim().strip_prefix(key)).map(|x| x.trim().to_string())
+    };
+    v.push(match (line("Enrolled via DEP:"), line("MDM enrollment:")) {
+        (Some(d), Some(m)) if d.starts_with("No") && m.starts_with("No") => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", Pass, "DEP: No, MDM: No",
+            "Chỉ phản ánh trạng thái đang cài. Phải xóa máy và kích hoạt lại mới chắc serial không thuộc tổ chức nào."),
+        (Some(d), Some(m)) => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", Fail, format!("DEP: {d}, MDM: {m}"), "Máy đang bị tổ chức quản lý. Không mua."),
+        _ => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", NotChecked, "không đọc được", ""),
+    }
+    .crit());
+    v.push(match raw.hosts.as_deref() {
+        Some(h) => {
+            let bad: Vec<&str> = h.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .filter(|l| ["albert.apple.com", "iprofiles.apple.com", "mdmenrollment.apple.com", "deviceenrollment.apple.com", "gdmf.apple.com"].iter().any(|d| l.contains(d)))
+                .collect();
+            if bad.is_empty() {
+                item(G, "hosts", "/etc/hosts chặn máy chủ Apple", Pass, "Không chặn", "")
+            } else {
+                item(G, "hosts", "/etc/hosts chặn máy chủ Apple", Fail, bad.join(" | "), "Thủ thuật che khóa MDM/kích hoạt. Không mua.")
+            }
+        }
+        None => item(G, "hosts", "/etc/hosts chặn máy chủ Apple", NotChecked, "không đọc được", ""),
+    }
+    .crit());
+}
+
+fn security(v: &mut Vec<Item>, raw: &Raw) {
+    const G: &str = "3. Bảo mật khởi động";
+    let get = |k: &str| raw.ibridge.as_ref().and_then(|b| s(b, k));
+    let mut add = |id: &str, title: &str, key: &str, good: &str, bad: Status, note: &str| {
+        v.push(match get(key) {
+            Some(x) if x.trim() == good => item(G, id, title, Pass, x, ""),
+            Some(x) => item(G, id, title, bad, x, note),
+            None => item(G, id, title, NotChecked, "không đọc được", ""),
+        });
+    };
+    add("secure_boot", "Secure Boot", "ibridge_secure_boot", "Full Security", Warn, "Đã hạ mức bảo mật khởi động (cài kernel ngoài hoặc hệ điều hành đã sửa).");
+    add("sip", "System Integrity Protection", "ibridge_sb_sip", "Enabled", Warn, "SIP bị tắt: máy đã bị can thiệp.");
+    add("ssv", "Signed System Volume", "ibridge_sb_ssv", "Enabled", Warn, "Ổ hệ thống không còn được ký.");
+    add("kext", "Cho phép mọi kernel extension", "ibridge_sb_other_kext", "No", Warn, "Đã cho phép phần mở rộng ngoài.");
+    add("dev_mdm", "MDM được cấp quyền ở mức khởi động", "ibridge_sb_device_mdm", "No", Fail, "Dấu hiệu máy thuộc tổ chức (ADE).");
+}
+
+pub fn battery_values(power: &Option<Vec<Value>>) -> Battery {
+    let h = section(power, "spbattery_information").and_then(|b| b.get("sppower_battery_health_info"));
+    Battery {
+        cycles: h.and_then(|h| h["sppower_battery_cycle_count"].as_i64()),
+        max_capacity: h.and_then(|h| s(h, "sppower_battery_health_maximum_capacity")).and_then(|x| x.trim_end_matches('%').parse().ok()),
+        condition: h.and_then(|h| s(h, "sppower_battery_health")).map(String::from),
+    }
+}
+
+fn battery(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
+    const G: &str = "4. Pin và sạc";
+    if exp.kind != "air" {
+        v.push(item(G, "battery", "Pin", Na, "Mac mini không có pin", ""));
+        return;
+    }
+    let b = battery_values(&raw.power);
+    v.push(match b.cycles {
+        Some(c) => {
+            let st = if c > 1000 { Fail } else if c > 300 { Warn } else { Pass };
+            item(G, "cycles", "Số chu kỳ sạc", st, c.to_string(), "Thiết kế 1000 chu kỳ. Trên 300: nên trừ giá.")
+        }
+        None => item(G, "cycles", "Số chu kỳ sạc", NotChecked, "không đọc được", ""),
+    }
+    .crit());
+    v.push(match b.max_capacity {
+        Some(p) => {
+            let st = if p < 80 { Fail } else if p < 90 { Warn } else { Pass };
+            item(G, "capacity", "Dung lượng pin tối đa", st, format!("{p}%"), "Dưới 80% là pin cần thay.")
+        }
+        None => item(G, "capacity", "Dung lượng pin tối đa", NotChecked, "không đọc được", ""),
+    }
+    .crit());
+    v.push(match b.condition.as_deref() {
+        Some(c @ ("Good" | "Normal")) => item(G, "condition", "Tình trạng pin", Pass, c, ""),
+        Some(c) => item(G, "condition", "Tình trạng pin", Fail, c, "macOS đề nghị bảo dưỡng pin."),
+        None => item(G, "condition", "Tình trạng pin", NotChecked, "không đọc được", ""),
+    });
+    let chg = section(&raw.power, "sppower_ac_charger_information");
+    v.push(match chg.and_then(|c| s(c, "sppower_battery_charger_connected")) {
+        Some("TRUE") => {
+            let w: u32 = chg.and_then(|c| s(c, "sppower_ac_charger_watts")).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let st = if w == 0 { NotChecked } else if w < 30 { Warn } else { Pass };
+            item(G, "charger", "Bộ sạc đang cắm", st, format!("{w} W"), "Bộ sạc kèm MacBook Air M3 là 30 W hoặc 35 W. Xem tận mắt logo, cáp và ổ cắm.")
+        }
+        _ => item(G, "charger", "Bộ sạc đang cắm", NotChecked, "chưa cắm sạc", "Cắm sạc đi kèm rồi bấm quét lại."),
+    });
+}
+
+fn ssd(v: &mut Vec<Item>, raw: &Raw) {
+    const G: &str = "5. Ổ SSD";
+    v.push(match raw.smart_status.as_deref() {
+        Some("Verified") => item(G, "smart_status", "SMART (macOS)", Pass, "Verified", ""),
+        Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, "Failing", "Ổ sắp hỏng."),
+        other => item(G, "smart_status", "SMART (macOS)", NotChecked, other.unwrap_or("không đọc được"), ""),
+    }
+    .crit());
+    let Some(m) = &raw.smart else {
+        v.push(item(G, "wear", "Độ mòn SSD", NotChecked, "không đọc được SMART log NVMe", "").crit());
+        return;
+    };
+    let spare_bad = m.spare < m.spare_threshold;
+    v.push(item(G, "wear", "Độ mòn SSD (percentage used)",
+        if m.percent_used >= 80 { Fail } else if m.percent_used >= 20 { Warn } else { Pass },
+        format!("{}% tuổi thọ đã dùng", m.percent_used), "Từ 20% trở lên trên máy mới vài năm là dùng rất nặng.").crit());
+    v.push(item(G, "critical_warning", "Cờ cảnh báo của SSD",
+        if m.critical_warning != 0 || spare_bad { Fail } else { Pass },
+        format!("cờ 0x{:02x}, dự phòng {}% (ngưỡng {}%)", m.critical_warning, m.spare, m.spare_threshold), ""));
+    v.push(item(G, "media_errors", "Lỗi dữ liệu trên SSD", if m.media_errors > 0 { Fail } else { Pass },
+        m.media_errors.to_string(), "Media and data integrity errors."));
+    // Ngưỡng theo dung lượng: 100 TB cho mỗi 256 GB.
+    let heavy = 100.0 * raw.disk_bytes.map_or(1.0, |b| nominal_gb(b) as f64 / 256.0).max(0.5);
+    v.push(item(G, "tbw", "Tổng dữ liệu đã ghi", if m.tb_written > heavy { Warn } else { Pass },
+        format!("{:.1} TB ghi, {:.1} TB đọc", m.tb_written, m.tb_read), format!("Cảnh báo khi ghi trên {heavy:.0} TB với dung lượng ổ này.")));
+    v.push(item(G, "usage", "Thời gian sử dụng", Pass,
+        format!("{} giờ bật, {} lần bật nguồn, {} lần tắt đột ngột", m.power_on_hours, m.power_cycles, m.unsafe_shutdowns),
+        "Số tham khảo. Giờ bật quá thấp so với tuổi máy là bình thường vì SSD Apple không đếm lúc ngủ."));
+}
+
+fn history(v: &mut Vec<Item>, raw: &Raw) {
+    const G: &str = "6. Lịch sử lỗi";
+    let young = raw.setup.as_ref().is_none_or(|(_, days)| *days < 14);
+    let since = raw.setup.as_ref().map(|(d, n)| format!("macOS thiết lập ngày {d} ({n} ngày trước)")).unwrap_or_else(|| "không rõ ngày thiết lập macOS".into());
+    v.push(match &raw.panics {
+        None => item(G, "panics", "Kernel panic / GPU restart", NotChecked, "tài khoản này không đọc được log hệ thống",
+            "Chạy app bằng tài khoản quản trị (admin), hoặc dùng nút kiểm tra nâng cao."),
+        Some(p) if !p.is_empty() => item(G, "panics", "Kernel panic / GPU restart", if p.len() >= 3 { Fail } else { Warn },
+            format!("{} file: {}", p.len(), p.iter().take(5).cloned().collect::<Vec<_>>().join(", ")), since.clone()),
+        Some(_) if young => item(G, "panics", "Kernel panic / GPU restart", NotChecked, "lịch sử quá ngắn",
+            format!("{since}. Máy mới xóa nên log trống không chứng minh được gì.")),
+        Some(_) => item(G, "panics", "Kernel panic / GPU restart", Pass, "Không thấy file panic", format!("{since}. macOS chỉ giữ log gần đây.")),
+    });
+}
+
+fn radios(v: &mut Vec<Item>, raw: &Raw) {
+    const G: &str = "7. Kết nối";
+    let iface = raw.wifi.as_ref().and_then(|w| w.first()).and_then(|w| w["spairport_airport_interfaces"].as_array())
+        .and_then(|a| a.iter().find(|i| i.get("spairport_wireless_card_type").is_some()));
+    v.push(match iface {
+        Some(i) => {
+            // Chỉ đếm số mạng nhìn thấy, không lưu tên mạng.
+            let near = i["spairport_airport_other_local_wireless_networks"].as_array().map_or(0, |a| a.len())
+                + i.get("spairport_current_network_information").is_some() as usize;
+            if near > 0 {
+                item(G, "wifi", "Wi-Fi", Pass, format!("thấy {near} mạng"), "")
+            } else {
+                item(G, "wifi", "Wi-Fi", NotChecked, "có card Wi-Fi nhưng không thấy mạng nào", "Bật Wi-Fi rồi quét lại; nếu vẫn 0 mạng là lỗi ăng-ten.")
+            }
+        }
+        None if raw.wifi.is_some() => item(G, "wifi", "Wi-Fi", Fail, "không thấy card Wi-Fi", ""),
+        None => item(G, "wifi", "Wi-Fi", NotChecked, "không đọc được", ""),
+    });
+    let bt = raw.bluetooth.as_ref().and_then(|b| b.first()).and_then(|b| b.get("controller_properties"));
+    v.push(match bt.and_then(|c| s(c, "controller_state")) {
+        Some("attrib_on") => item(G, "bluetooth", "Bluetooth", Pass, "Bật", "Nên ghép thử một tai nghe hoặc chuột."),
+        Some(_) => item(G, "bluetooth", "Bluetooth", NotChecked, "đang tắt", "Bật Bluetooth rồi quét lại."),
+        None => item(G, "bluetooth", "Bluetooth", NotChecked, "không đọc được", ""),
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{verdict, Verdict};
+    use serde_json::json;
+
+    fn status(v: &[Item], id: &str) -> Status {
+        v.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("thiếu {id}")).status
+    }
+
+    fn mini() -> (Raw, Expect) {
+        let raw = Raw {
+            hardware: Some(json!({"machine_name":"Mac mini","machine_model":"Mac16,10","chip_type":"Apple M4","physical_memory":"16 GB",
+                "serial_number":"ABC123","activation_lock_status":"activation_lock_disabled"})),
+            disk_bytes: Some(251_000_193_024),
+            smart_status: Some("Verified".into()),
+            smart: Some(iokit::parse_smart(&{ let mut d = [0u8; 512]; d[3] = 100; d[4] = 99; d })),
+            enrollment: Some("Enrolled via DEP: No\nMDM enrollment: No\n".into()),
+            hosts: Some("127.0.0.1 localhost\n# 0.0.0.0 iprofiles.apple.com\n".into()),
+            panics: Some(vec![]),
+            setup: Some(("01/01/2026".into(), 300)),
+            ..Default::default()
+        };
+        (raw, Expect { kind: "mini".into(), serial: "abc123".into() })
+    }
+
+    #[test]
+    fn clean_mini() {
+        let (raw, exp) = mini();
+        let v = evaluate(&raw, &exp);
+        assert_eq!(status(&v, "battery"), Na);
+        for id in ["model", "chip", "ram", "ssd_size", "serial", "activation_lock", "mdm", "hosts", "wear", "panics"] {
+            assert_eq!(status(&v, id), Pass, "{id}");
+        }
+        assert_eq!(verdict(&v).0, Verdict::Buy);
+    }
+
+    #[test]
+    fn locked_managed_blocked() {
+        let (mut raw, exp) = mini();
+        raw.hardware.as_mut().unwrap()["activation_lock_status"] = json!("activation_lock_enabled");
+        raw.enrollment = Some("Enrolled via DEP: Yes\nMDM enrollment: Yes (User Approved)\n".into());
+        raw.hosts = Some("0.0.0.0 deviceenrollment.apple.com".into());
+        let v = evaluate(&raw, &exp);
+        for id in ["activation_lock", "mdm", "hosts"] {
+            assert_eq!(status(&v, id), Fail, "{id}");
+        }
+        assert_eq!(verdict(&v).0, Verdict::DoNotBuy);
+    }
+
+    #[test]
+    fn nothing_readable_never_passes() {
+        let v = evaluate(&Raw::default(), &Expect { kind: "air".into(), serial: String::new() });
+        assert!(v.iter().all(|i| i.status != Pass), "{:?}", v.iter().filter(|i| i.status == Pass).collect::<Vec<_>>());
+        assert_eq!(verdict(&v).0, Verdict::Incomplete);
+    }
+
+    #[test]
+    fn worn_air() {
+        let (mut raw, _) = mini();
+        raw.power = Some(vec![json!({"_name":"spbattery_information","sppower_battery_health_info":
+            {"sppower_battery_cycle_count":1200,"sppower_battery_health":"Service Recommended","sppower_battery_health_maximum_capacity":"78%"}})]);
+        let v = evaluate(&raw, &Expect { kind: "air".into(), serial: String::new() });
+        for id in ["cycles", "capacity", "condition", "model", "chip"] {
+            assert_eq!(status(&v, id), Fail, "{id}");
+        }
+        assert_eq!(status(&v, "serial"), NotChecked);
+        assert_eq!(status(&v, "charger"), NotChecked);
+    }
+
+    #[test]
+    fn logs_unreadable_or_fresh_install() {
+        let (mut raw, exp) = mini();
+        raw.panics = None;
+        assert_eq!(status(&evaluate(&raw, &exp), "panics"), NotChecked);
+        raw.panics = Some(vec![]);
+        raw.setup = Some(("hôm qua".into(), 1));
+        assert_eq!(status(&evaluate(&raw, &exp), "panics"), NotChecked);
+        assert!(is_panic("panic-full-2026-01-01.ips") && is_panic("Kernel_x.panic"));
+        assert!(!is_panic("JetsamEvent-1.ips") && !is_panic("git_1.diag"));
+    }
+}
