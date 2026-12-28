@@ -10,11 +10,11 @@ Chỉ đọc, chạy từ USB hoặc DMG, không cài đặt, không gửi gì l
 Repo riêng tư: phải đăng nhập GitHub bằng tài khoản được cấp quyền, nếu không link sẽ báo 404.
 **Không đăng nhập GitHub trên máy người bán.**
 
-Vào [bản v0.2.1](https://github.com/braitoli/kiem-tra-mac/releases/tag/v0.2.1) (bản thử, pre-release; mục "Latest" vẫn là v0.1.0), tải
-`KiemTraMac-v0.2.1-macos-universal.dmg` (hoặc `.zip`) và file `.sha256` cùng tên, rồi kiểm tra:
+Vào [bản v0.2.2](https://github.com/braitoli/kiem-tra-mac/releases/tag/v0.2.2) (bản chính thức, mục "Latest"), tải
+`KiemTraMac-v0.2.2-macos-universal.dmg` (hoặc `.zip`) và file `.sha256` cùng tên, rồi kiểm tra:
 
 ```sh
-cd ~/Downloads && shasum -a 256 -c KiemTraMac-v0.2.1-macos-universal.dmg.sha256
+cd ~/Downloads && shasum -a 256 -c KiemTraMac-v0.2.2-macos-universal.dmg.sha256
 ```
 
 Phải thấy `OK`. Một file dùng cho mọi máy.
@@ -38,7 +38,7 @@ Nếu macOS vẫn chặn: **Cài đặt hệ thống > Quyền riêng tư & Bả
 Toàn bộ quy trình (tải nặng, Apple Diagnostics, xóa máy, đọc kết quả): [HUONG-DAN.html](HUONG-DAN.html), có sẵn trong DMG và zip.
 **Chạy app trước khi xóa máy**, vì xóa máy làm mất log lỗi. Báo cáo mẫu: [samples/bao-cao-mau.pdf](samples/bao-cao-mau.pdf) (dữ liệu giả lập), [bản HTML](samples/bao-cao-mau.html).
 
-## Giới hạn của v0.2.1
+## Giới hạn của v0.2.2
 
 - **Máy thật đã chạy: chỉ MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1** (bản arm64, và bản x86_64 qua Rosetta trên chính máy đó).
 - **Chưa chạy trên máy thật:** MacBook Air, Mac mini, iMac, Mac Studio, mọi Mac Intel (có hoặc không có chip T2), macOS 12–26. Các đời này mới kiểm bằng dữ liệu giả lập trong test.

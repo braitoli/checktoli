@@ -24,7 +24,7 @@ cargo run --release -- --cli air --serial SERIAL --out /tmp/bc --load 1   # khô
 | [bloznelis/kbt](https://github.com/bloznelis/kbt), [KeyboardTester](https://github.com/Mostafa-Abbasi/KeyboardTester) | MIT | 2025 / 2024 | Thử phím (terminal / web) | Không nhận đủ phím hệ thống hoặc phải mở trình duyệt |
 | Có sẵn của Apple: `system_profiler`, `ioreg`, `diskutil`, `profiles`, Parts & Service, Apple Diagnostics | — | theo macOS | Dữ liệu thô, chẩn đoán | **Dùng lại**; hai mục sau là bước hướng dẫn tay |
 
-## Đã kiểm và chưa kiểm (v0.2.1)
+## Đã kiểm và chưa kiểm (v0.2.2)
 
 Đã chạy thật trên **một máy duy nhất**: MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1: tự nhận dạng, quét, báo cáo PDF/HTML,
 đo tốc độ ổ, RAM 2 GB, CPU/GPU 30 giây, đọc quạt; bản x86_64 chạy qua Rosetta trên cùng máy (không thay cho Mac Intel thật).
