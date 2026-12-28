@@ -105,6 +105,15 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     out
 }
 
+/// Mở lại app (sau khi xóa máy) thì ô tháng sản xuất trống: dùng lại số đã nhập.
+fn keep_typed(expect: &mut Expect, old: Option<&Session>) {
+    if expect.made.trim().is_empty() {
+        if let Some(o) = old {
+            expect.made = o.expect.made.clone();
+        }
+    }
+}
+
 impl Session {
     pub fn new(expect: Expect, dir: &Path) -> Session {
         let raw = collect::collect();
@@ -113,11 +122,13 @@ impl Session {
             let g = |k: &str| h[k].as_str().unwrap_or("?").to_string();
             format!("{} · {} · {} RAM · {} · macOS {}", g("machine_name"), g("chip_type"), g("physical_memory"), g("machine_model"), raw.os_version.clone().unwrap_or_default())
         }).unwrap_or_else(|| "không đọc được".into());
-        let mut items = collect::evaluate(&raw, &expect);
-        let extra: Vec<Item> = pending_items(&expect.kind).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
-        items.extend(extra);
+        // Đọc trạng thái lần trước TRƯỚC khi đánh giá, để tháng sản xuất đã nhập không bị mất.
         let mut s = Session { expect, serial_read, machine, checked_at: sys::now(), items: Vec::new() };
         let old: Option<Session> = std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        keep_typed(&mut s.expect, old.as_ref());
+        let mut items = collect::evaluate(&raw, &s.expect);
+        let extra: Vec<Item> = pending_items(&s.expect.kind).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
+        items.extend(extra);
         s.items = merge(items, old.map(|o| o.items).unwrap_or_default().as_slice());
         s
     }
@@ -231,6 +242,19 @@ mod tests {
         assert!(m[0].note.contains("Lần kiểm trước: 05/07/2026"));
         let again = merge(vec![after("29/12/2026 (0 ngày trước)")], &m);
         assert!(again[0].note.contains("Lần kiểm trước: 05/07/2026"));
+    }
+
+    #[test]
+    fn warning_from_typed_month_survives_reopening_blank() {
+        let old = Session { expect: Expect { kind: "mini".into(), made: "12/2024".into(), ..Default::default() }, ..Default::default() };
+        let mut reopened = Expect { kind: "mini".into(), ..Default::default() };
+        keep_typed(&mut reopened, Some(&old));
+        let mut d = [0u8; 512];
+        d[128] = 5;
+        let raw = collect::Raw { smart: Some(crate::iokit::parse_smart(&d)), today: Some(crate::reset::days_from_civil(2026, 12, 28)), ..Default::default() };
+        let mut v = Vec::new();
+        crate::reset::evaluate(&mut v, &raw, &reopened);
+        assert_eq!(v.iter().find(|i| i.id == "x_ssd_new").unwrap().status, Warn);
     }
 
     #[test]

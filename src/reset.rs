@@ -82,17 +82,18 @@ pub fn evaluate(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
 
     // 3. SSD gần như mới trong khi phần còn lại của máy đã dùng nhiều.
     let title = "SSD có mới bất thường so với máy không";
-    let made = parse_month(&exp.made);
+    // Tháng sai định dạng hoặc ở tương lai thì không dùng để cảnh báo.
+    let typed = !exp.made.trim().is_empty();
+    let made = parse_month(&exp.made).filter(|m| raw.today.is_some_and(|t| *m <= t));
     let used_elsewhere = [
         bat.cycles.filter(|c| air && *c > 100).map(|c| format!("pin đã {c} chu kỳ")),
-        op.filter(|h| *h > 2000.0).map(|h| format!("pin đã chạy ít nhất {h:.0} giờ")),
         made.zip(raw.today).filter(|(m, t)| t - m > 270).map(|(m, t)| format!("sản xuất cách đây {} tháng", (t - m) / 30)),
     ];
     let used: Vec<String> = used_elsewhere.into_iter().flatten().collect();
     v.push(match ssd {
         Some((h, tb)) if air || made.is_some() => {
             let w = if tb < 1.0 && h < 50.0 && !used.is_empty() {
-                vec![format!("SSD mới ghi {tb:.2} TB, {h:.0} giờ nhưng {}", used.join(", "))]
+                vec![format!("SSD mới ghi {tb:.2} TB, {h:.0} giờ nhưng {} (máy tồn kho / gần như chưa dùng, hoặc đã thay SSD hay bo mạch)", used.join(", "))]
             } else {
                 vec![]
             };
@@ -155,7 +156,8 @@ pub fn evaluate(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
             }
             x("x_made", title, w, format!("Nhập: {}.", exp.made.trim()), "Sau khi thay bo mạch, ngày này có thể là của bo mới (mới có một người dùng báo, Apple chưa xác nhận).")
         }
-        _ => skipped("x_made", title, "Chưa nhập. macOS 27: Cài đặt > Cài đặt chung > Giới thiệu > Chứng nhận quy định, dòng Date of Manufacture. Hoặc ngày trên hóa đơn."),
+        _ if typed => skipped("x_made", title, "Tháng nhập không hợp lệ, nhập lại MM/YYYY (không ở tương lai)."),
+        _ => skipped("x_made", title, "Chưa nhập. macOS 27: Cài đặt > Cài đặt chung > Giới thiệu > Chứng nhận quy định (Regulatory Certification), dòng Date of Manufacture."),
     });
 
     // 6. Lần cài/xóa gần nhất: thông tin, không phải lỗi (xóa máy trước khi bán là bình thường).
@@ -266,6 +268,20 @@ mod tests {
         assert_eq!(warned(&run(&raw(20_000, 40.0, None, 0, 100), "mini", "06/2026")), ["x_made"]);
         assert_eq!(warned(&run(&raw(5, 0.1, None, 0, 100), "mini", "12/2024")), ["x_ssd_new"]);
         assert_eq!(warned(&run(&raw(200, 10.0, Some(1000), 40, 100), "air", "09/2024")), ["x_made"]);
+    }
+
+    #[test]
+    fn nearly_unused_air_is_not_suspicious() {
+        assert!(warned(&run(&raw(20, 0.3, Some(9000), 5, 100), "air", "")).is_empty());
+    }
+
+    #[test]
+    fn bad_or_future_month_never_warns() {
+        for bad in ["13/2024", "2024-09", "01/2030"] {
+            let v = run(&raw(20_000, 0.1, Some(9000), 0, 100), "mini", bad);
+            assert!(warned(&v).is_empty(), "{bad}");
+            assert!(v.iter().find(|i| i.id == "x_made").unwrap().note.contains("không hợp lệ"), "{bad}");
+        }
     }
 
     #[test]
