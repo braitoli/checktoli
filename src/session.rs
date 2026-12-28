@@ -78,7 +78,14 @@ const ALWAYS_FRESH: &[&str] = &["activation_lock", "mdm", "hosts", "model", "chi
 pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     let mut out: Vec<Item> = new
         .into_iter()
-        .map(|n| {
+        .map(|mut n| {
+            // Xóa máy đổi mốc này: giữ lại mốc đã thấy ở lần kiểm trước.
+            if n.id == "x_erase" {
+                if let Some(o) = old.iter().find(|o| o.id == n.id && o.value != n.value) {
+                    let before = o.note.split(" Lần kiểm trước: ").nth(1).map_or(o.value.clone(), str::to_string);
+                    n.note = format!("{} Lần kiểm trước: {before}", n.note);
+                }
+            }
             if n.status != NotChecked || ALWAYS_FRESH.contains(&n.id.as_str()) {
                 return n;
             }
@@ -214,6 +221,24 @@ mod tests {
         let m = merge(new, &old);
         assert_eq!(m[0].status, Pass);
         assert_eq!(m[1].status, NotChecked);
+    }
+
+    #[test]
+    fn erase_date_from_before_the_wipe_is_kept() {
+        let before = item("g", "x_erase", "", Info, "05/07/2026 (176 ngày trước)", "a.");
+        let after = |v: &str| item("g", "x_erase", "", Info, v, "b.");
+        let m = merge(vec![after("28/12/2026 (0 ngày trước)")], &[before]);
+        assert!(m[0].note.contains("Lần kiểm trước: 05/07/2026"));
+        let again = merge(vec![after("29/12/2026 (0 ngày trước)")], &m);
+        assert!(again[0].note.contains("Lần kiểm trước: 05/07/2026"));
+    }
+
+    #[test]
+    fn state_from_v010_still_loads() {
+        let old = r#"{"expect":{"kind":"air","serial":""},"serial_read":"X","machine":"m","checked_at":"t",
+            "items":[{"id":"screen","group":"g","title":"t","status":"pass","value":"v","note":"","critical":true}]}"#;
+        let s: Session = serde_json::from_str(old).unwrap();
+        assert_eq!(s.items[0].status, Pass);
     }
 
     #[test]

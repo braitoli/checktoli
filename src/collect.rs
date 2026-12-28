@@ -11,6 +11,9 @@ pub struct Expect {
     /// "mini" (Mac mini M4) hoặc "air" (MacBook Air M3)
     pub kind: String,
     pub serial: String,
+    /// Tháng sản xuất "MM/YYYY" nếu người mua đọc được
+    #[serde(default)]
+    pub made: String,
 }
 
 impl Expect {
@@ -47,6 +50,12 @@ pub struct Raw {
     /// (ngày thiết lập macOS, số ngày đã qua)
     pub setup: Option<(String, u64)>,
     pub os_version: Option<String>,
+    /// Số giờ chạy do bộ điều khiển pin đếm
+    pub battery_hours: Option<u64>,
+    /// Hôm nay, số ngày từ 1/1/1970
+    pub today: Option<i64>,
+    /// Số ngày từ mục cũ nhất trong lịch sử cài đặt
+    pub first_install_days: Option<u64>,
     pub wifi: Option<Vec<Value>>,
     pub bluetooth: Option<Vec<Value>>,
 }
@@ -66,6 +75,9 @@ pub fn collect() -> Raw {
         crashes: system_reports(is_crash).map(|v| v.len()),
         setup: setup_date(),
         os_version: sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
+        battery_hours: battery_hours(),
+        today: unix_now().map(|s| (s / 86400) as i64),
+        first_install_days: first_install_days(),
         wifi: sys::profiler("SPAirPortDataType"),
         bluetooth: sys::profiler("SPBluetoothDataType"),
     }
@@ -103,6 +115,31 @@ fn setup_date() -> Option<(String, u64)> {
     Some((date.trim().into(), m.elapsed().ok()?.as_secs() / 86400))
 }
 
+fn unix_now() -> Option<u64> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
+/// `TotalOperatingTime` nằm ở nút con của pin, vị trí tùy đời macOS nên tìm đệ quy.
+fn battery_hours() -> Option<u64> {
+    fn find(v: &plist::Value) -> Option<u64> {
+        match v {
+            plist::Value::Dictionary(d) => d.get("TotalOperatingTime").and_then(|x| x.as_unsigned_integer()).or_else(|| d.values().find_map(find)),
+            plist::Value::Array(a) => a.iter().find_map(find),
+            _ => None,
+        }
+    }
+    find(&sys::plist_out("/usr/sbin/ioreg", &["-a", "-r", "-c", "AppleSmartBattery", "-l"])?).filter(|h| *h > 0)
+}
+
+fn first_install_days() -> Option<u64> {
+    let list = sys::profiler("SPInstallHistoryDataType")?;
+    // "2026-07-05T06:45:11Z"
+    let first = list.iter().filter_map(|x| x["install_date"].as_str()).min()?;
+    let part = |r: std::ops::Range<usize>| first.get(r)?.parse::<i64>().ok();
+    let day = crate::reset::days_from_civil(part(0..4)?, part(5..7)?, part(8..10)?);
+    u64::try_from((unix_now()? / 86400) as i64 - day).ok()
+}
+
 fn s<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
     path.split('/').try_fold(v, |v, k| v.get(k))?.as_str()
 }
@@ -128,6 +165,7 @@ pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
     battery(&mut v, raw, exp);
     ssd(&mut v, raw);
     history(&mut v, raw);
+    crate::reset::evaluate(&mut v, raw, exp);
     radios(&mut v, raw);
     v
 }
@@ -374,7 +412,7 @@ mod tests {
             setup: Some(("01/01/2026".into(), 300)),
             ..Default::default()
         };
-        (raw, Expect { kind: "mini".into(), serial: "abc123".into() })
+        (raw, Expect { kind: "mini".into(), serial: "abc123".into(), ..Default::default() })
     }
 
     #[test]
@@ -403,7 +441,7 @@ mod tests {
 
     #[test]
     fn nothing_readable_never_passes() {
-        let v = evaluate(&Raw::default(), &Expect { kind: "air".into(), serial: String::new() });
+        let v = evaluate(&Raw::default(), &Expect { kind: "air".into(), ..Default::default() });
         assert!(v.iter().all(|i| i.status != Pass), "{:?}", v.iter().filter(|i| i.status == Pass).collect::<Vec<_>>());
         assert_eq!(verdict(&v).0, Verdict::Incomplete);
     }
@@ -413,7 +451,7 @@ mod tests {
         let (mut raw, _) = mini();
         raw.power = Some(vec![json!({"_name":"spbattery_information","sppower_battery_health_info":
             {"sppower_battery_cycle_count":1200,"sppower_battery_health":"Service Recommended","sppower_battery_health_maximum_capacity":"78%"}})]);
-        let v = evaluate(&raw, &Expect { kind: "air".into(), serial: String::new() });
+        let v = evaluate(&raw, &Expect { kind: "air".into(), ..Default::default() });
         for id in ["cycles", "capacity", "condition", "model", "chip"] {
             assert_eq!(status(&v, id), Fail, "{id}");
         }

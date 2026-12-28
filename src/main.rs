@@ -2,6 +2,7 @@ mod collect;
 mod gui;
 mod iokit;
 mod model;
+mod reset;
 mod session;
 mod stress;
 mod sys;
@@ -32,10 +33,10 @@ fn report_dir() -> PathBuf {
         .join("BaoCao")
 }
 
-/// Chạy không cửa sổ (để kiểm thử): `--cli mini|air [--serial S] [--out DIR] [--load PHÚT]`
+/// Chạy không cửa sổ (để kiểm thử): `--cli mini|air [--serial S] [--made MM/YYYY] [--out DIR] [--load PHÚT]`
 fn cli(args: &[String]) {
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    let expect = collect::Expect { kind: opt("--cli").unwrap_or_else(|| "mini".into()), serial: opt("--serial").unwrap_or_default() };
+    let expect = collect::Expect { kind: opt("--cli").unwrap_or_else(|| "mini".into()), serial: opt("--serial").unwrap_or_default(), made: opt("--made").unwrap_or_default() };
     let dir = opt("--out").map(PathBuf::from).unwrap_or_else(report_dir);
     let mut s = session::Session::new(expect, &dir);
     if let Some(min) = opt("--load").and_then(|m| m.parse::<f64>().ok()) {

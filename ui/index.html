@@ -46,6 +46,8 @@
       <label><input type="radio" name="kind" value="mini"> Mac mini M4 · 16 GB · 256 GB</label><br>
       <label><input type="radio" name="kind" value="air"> MacBook Air M3 · 16 GB · 256 GB</label></p>
     <p><label>Serial in trên hộp / đáy máy / tin rao: <input id="serial" size="18" autocapitalize="characters" spellcheck="false"></label></p>
+    <p><label>Tháng sản xuất, nếu xem được (MM/YYYY, có thể bỏ trống): <input id="made" size="8" placeholder="MM/YYYY"></label><br>
+      <small>macOS 27: Cài đặt &gt; Cài đặt chung &gt; Giới thiệu &gt; Chứng nhận quy định &gt; Date of Manufacture. Dùng để đối chiếu số giờ của pin và SSD.</small></p>
     <p><button class="big" id="go">Bắt đầu quét</button></p>
   </section>
   <section id="main" hidden>
@@ -114,7 +116,7 @@ $('#go').onclick = async () => {
   const kind = document.querySelector('[name=kind]:checked');
   if (!kind) return alert_('Chọn loại máy đang mua.');
   $('#go').disabled = true; $('#go').textContent = 'Đang quét…';
-  render(await api('start', {kind: kind.value, serial: $('#serial').value}));
+  render(await api('start', {kind: kind.value, serial: $('#serial').value, made: $('#made').value}));
 };
 const alert_ = t => { $('#go').textContent = t; };
 document.querySelectorAll('[name=kind]').forEach(r => r.onchange = () => $('#go').textContent = 'Bắt đầu quét');

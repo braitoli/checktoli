@@ -74,7 +74,7 @@ impl App {
         match path {
             "/api/state" => self.state(),
             "/api/start" => {
-                let exp = Expect { kind: text("kind"), serial: text("serial") };
+                let exp = Expect { kind: text("kind"), serial: text("serial"), made: text("made") };
                 let s = Session::new(exp, &self.dir);
                 *self.session.lock().unwrap() = Some(s);
                 let _ = self.save();
