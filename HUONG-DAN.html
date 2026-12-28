@@ -4,8 +4,9 @@
 
 <h2>1. Chuẩn bị ở nhà</h2>
 <ol>
-<li>Giải nén <code>KiemTraMac.zip</code>, chép cả thư mục <b>KiemTraMac</b> vào USB.</li>
-<li>Nếu zip được tải qua trình duyệt / chat, mở Terminal trên máy của mình và chạy <code>xattr -cr /Volumes/TÊN-USB/KiemTraMac</code> để máy người bán không chặn app.</li>
+<li>Dùng <b>DMG</b>: mở DMG, kéo <code>KiemTraMac.app</code> và <code>HUONG-DAN.html</code> vào một thư mục <b>KiemTraMac</b> trên USB. Dùng <b>zip</b>: giải nén, chép cả thư mục <b>KiemTraMac</b> vào USB.</li>
+<li>Trên máy của mình, mở Terminal và chạy <code>xattr -cr /Volumes/TÊN-USB/KiemTraMac</code> để máy người bán không chặn app (app chưa được Apple công chứng).</li>
+<li>Muốn chạy thẳng từ DMG: chép file <code>.dmg</code> vào USB rồi chạy <code>xattr -c /Volumes/TÊN-USB/*.dmg</code>. DMG chỉ đọc nên báo cáo được ghi vào <code>KiemTraMac/BaoCao</code> trên USB chứa file DMG; không thấy USB thì ghi ra Desktop.</li>
 <li>Mang theo: USB này, một USB nhỏ khác để thử cổng, tai nghe 3,5 mm, cáp HDMI + màn hình (mini), cáp mạng (mini), sạc (Air).</li>
 <li>Đòi người bán cho xem hộp/hóa đơn, ghi lại serial.</li>
 </ol>

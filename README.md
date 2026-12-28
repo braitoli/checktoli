@@ -9,25 +9,32 @@ Chỉ đọc, chạy từ USB, không cài đặt, không gửi gì lên mạng.
 Repo riêng tư: phải đăng nhập GitHub bằng tài khoản được cấp quyền, nếu không link sẽ báo 404.
 **Không đăng nhập GitHub trên máy người bán.**
 
-1. Vào [bản v0.1.1](https://github.com/braitoli/kiem-tra-mac/releases/tag/v0.1.1) (bản thử, pre-release; mục "Latest" vẫn là v0.1.0), tải `KiemTraMac-v0.1.1-macos-arm64.zip` và file `.sha256` cùng tên.
-2. Kiểm tra file tải về (Terminal):
-   ```sh
-   cd ~/Downloads && shasum -a 256 -c KiemTraMac-v0.1.1-macos-arm64.zip.sha256
-   ```
-   Phải thấy `OK`. Safari có thể tự giải nén và bỏ file zip: tắt "Mở tệp an toàn sau khi tải về" trong Safari rồi tải lại.
+Vào [bản v0.1.1](https://github.com/braitoli/kiem-tra-mac/releases/tag/v0.1.1) (bản thử, pre-release; mục "Latest" vẫn là v0.1.0), tải
+`KiemTraMac-v0.1.1-macos-arm64.dmg` (hoặc `.zip`) và file `.sha256` cùng tên, rồi kiểm tra:
+
+```sh
+cd ~/Downloads && shasum -a 256 -c KiemTraMac-v0.1.1-macos-arm64.dmg.sha256
+```
+
+Phải thấy `OK`. Một file dùng cho cả MacBook Air M3 và Mac mini M4 (Apple Silicon).
+
+**App chưa được Apple công chứng (notarize)**, nên cần gỡ cờ "tải từ Internet" trước khi mang đi.
 
 ## Chạy lần đầu
 
-1. Giải nén, chép cả thư mục `KiemTraMac` vào USB.
-2. Gỡ cờ "tải từ Internet" trên USB (thay `TÊN-USB`):
-   ```sh
-   xattr -cr /Volumes/TÊN-USB/KiemTraMac
-   ```
-3. Cắm USB vào máy người bán, nhấp đúp `KiemTraMac.app`, chọn loại máy, nhập serial trên hộp, bấm **Bắt đầu quét**.
+**Cách nên dùng (báo cáo nằm cạnh app trên USB):**
 
-Nếu macOS vẫn chặn (app chưa được Apple công chứng): **Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Vẫn mở (Open Anyway)**.
+1. Mở DMG, kéo `KiemTraMac.app` và `HUONG-DAN.html` vào thư mục `KiemTraMac` trên USB (zip: giải nén rồi chép cả thư mục).
+2. `xattr -cr /Volumes/TÊN-USB/KiemTraMac`
+3. Trên máy người bán: nhấp đúp `KiemTraMac.app`, chọn loại máy, nhập serial trên hộp, bấm **Bắt đầu quét**.
 
-Toàn bộ quy trình (tải nặng, Apple Diagnostics, xóa máy, đọc kết quả): [HUONG-DAN.html](HUONG-DAN.html), có sẵn trong zip.
+**Chạy thẳng từ DMG:** chép file `.dmg` vào USB, chạy `xattr -c /Volumes/TÊN-USB/*.dmg`, ở máy người bán nhấp đúp DMG rồi nhấp đúp app.
+DMG chỉ đọc nên không `xattr` được app bên trong (vì vậy phải gỡ cờ trên file `.dmg`); báo cáo ghi vào `KiemTraMac/BaoCao` trên USB chứa DMG,
+không thấy USB thì ghi vào `Desktop/KiemTraMac` của máy người bán (chép về rồi xóa).
+
+Nếu macOS vẫn chặn: **Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Vẫn mở (Open Anyway)**, cần mật khẩu máy đó.
+
+Toàn bộ quy trình (tải nặng, Apple Diagnostics, xóa máy, đọc kết quả): [HUONG-DAN.html](HUONG-DAN.html), có sẵn trong DMG và zip.
 **Chạy app trước khi xóa máy**, vì xóa máy làm mất log lỗi. Báo cáo mẫu: [samples/bao-cao-mau.html](samples/bao-cao-mau.html).
 
 ## Giới hạn của v0.1.1
@@ -43,7 +50,7 @@ Chi tiết đã kiểm / chưa kiểm và khảo sát công cụ có sẵn: [doc
 
 ```sh
 cargo test
-./scripts/build.sh   # -> dist/KiemTraMac-v<phiên bản>-macos-arm64.zip và .sha256
+./scripts/build.sh   # -> dist/KiemTraMac-v<phiên bản>-macos-arm64.zip, .dmg và .sha256
 cargo run --release -- --cli air --serial SERIAL --out /tmp/bc --load 1   # không cửa sổ, để thử
 ```
 

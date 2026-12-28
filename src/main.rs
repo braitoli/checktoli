@@ -10,6 +10,14 @@ mod sys;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// USB đang chứa file DMG của app (app chạy từ DMG thì chỉ đọc, phải ghi ra USB).
+fn holds_dmg(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        n.starts_with("kiemtramac") && n.ends_with(".dmg")
+    })
+}
+
 /// Thư mục báo cáo: cạnh file .app trên USB. Nếu macOS chạy app từ bản sao tạm
 /// (App Translocation) hoặc chỗ đó không ghi được thì tìm lại USB, cuối cùng là Desktop.
 fn report_dir() -> PathBuf {
@@ -23,11 +31,14 @@ fn report_dir() -> PathBuf {
         let app = p.ancestors().find(|a| a.extension().is_some_and(|e| e == "app"))?;
         app.parent().map(PathBuf::from)
     });
-    let volumes = std::fs::read_dir("/Volumes").into_iter().flatten().flatten().flat_map(|v| [v.path().join("KiemTraMac"), v.path()]);
+    let mounted: Vec<PathBuf> = std::fs::read_dir("/Volumes").into_iter().flatten().flatten().map(|v| v.path()).collect();
+    let with_app = mounted.iter().flat_map(|v| [v.join("KiemTraMac"), v.clone()]).filter(|d| d.join("KiemTraMac.app").is_dir());
+    let with_dmg = mounted.iter().flat_map(|v| [v.join("KiemTraMac"), v.clone()]).filter(|d| holds_dmg(d));
     beside
         .into_iter()
         .filter(|d| !d.to_string_lossy().contains("/AppTranslocation/"))
-        .chain(volumes.filter(|d| d.join("KiemTraMac.app").is_dir()))
+        .chain(with_app)
+        .chain(with_dmg)
         .find(writable)
         .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Desktop/KiemTraMac"))
         .join("BaoCao")
