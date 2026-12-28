@@ -42,6 +42,8 @@ pub struct Raw {
     pub hosts: Option<String>,
     /// Tên file panic; `None` = không đọc được thư mục log
     pub panics: Option<Vec<String>>,
+    /// Số báo cáo crash của hệ thống (không tính Jetsam, .diag)
+    pub crashes: Option<usize>,
     /// (ngày thiết lập macOS, số ngày đã qua)
     pub setup: Option<(String, u64)>,
     pub os_version: Option<String>,
@@ -60,7 +62,8 @@ pub fn collect() -> Raw {
         ibridge: sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next()),
         enrollment: sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20),
         hosts: std::fs::read_to_string("/etc/hosts").ok(),
-        panics: panic_logs(),
+        panics: system_reports(is_panic),
+        crashes: system_reports(is_crash).map(|v| v.len()),
         setup: setup_date(),
         os_version: sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
         wifi: sys::profiler("SPAirPortDataType"),
@@ -68,8 +71,8 @@ pub fn collect() -> Raw {
     }
 }
 
-/// File panic của hệ thống (không đụng tới thư mục người dùng).
-fn panic_logs() -> Option<Vec<String>> {
+/// Tên file báo cáo lỗi của hệ thống (không đụng tới thư mục người dùng).
+fn system_reports(keep: fn(&str) -> bool) -> Option<Vec<String>> {
     let base = "/Library/Logs/DiagnosticReports";
     let mut names = Vec::new();
     for dir in [base.to_string(), format!("{base}/Retired")] {
@@ -78,7 +81,7 @@ fn panic_logs() -> Option<Vec<String>> {
             Err(_) if dir.ends_with("Retired") => continue,
             Err(_) => return None,
         };
-        names.extend(entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is_panic(n)));
+        names.extend(entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| keep(n)));
     }
     Some(names)
 }
@@ -86,6 +89,11 @@ fn panic_logs() -> Option<Vec<String>> {
 pub fn is_panic(name: &str) -> bool {
     let n = name.to_lowercase();
     n.ends_with(".panic") || n.starts_with("panic-") || n.starts_with("panic_") || n.starts_with("kernel_") || n.ends_with(".gpurestart")
+}
+
+pub fn is_crash(name: &str) -> bool {
+    let n = name.to_lowercase();
+    (n.ends_with(".ips") || n.ends_with(".crash")) && !is_panic(name) && !n.starts_with("jetsam")
 }
 
 fn setup_date() -> Option<(String, u64)> {
@@ -154,11 +162,13 @@ fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     }
     .crit());
     if let Some(m) = hw("model_number") {
-        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", Pass, m.clone(),
-            if m.starts_with('F') { "Bắt đầu bằng F: máy tân trang (refurbished) của Apple." }
-            else if m.starts_with('N') { "Bắt đầu bằng N: máy thay thế do bảo hành (replacement)." }
-            else if m.starts_with('M') { "Bắt đầu bằng M: máy bán lẻ." }
-            else { "Thông tin tham khảo." }));
+        let (st, note) = match m.chars().next() {
+            Some('F') => (Warn, "Bắt đầu bằng F: máy tân trang (refurbished). Giá phải thấp hơn máy bán lẻ."),
+            Some('N') => (Warn, "Bắt đầu bằng N: máy đổi bảo hành (replacement). Hỏi rõ nguồn gốc."),
+            Some('M') => (Info, "Bắt đầu bằng M: máy bán lẻ."),
+            _ => (Info, "Tham khảo."),
+        };
+        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", st, m.clone(), note));
     }
 }
 
@@ -200,7 +210,7 @@ fn locks(v: &mut Vec<Item>, raw: &Raw) {
 }
 
 fn security(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "3. Bảo mật khởi động";
+    const G: &str = "3. Bảo mật, linh kiện, ngoại hình";
     let get = |k: &str| raw.ibridge.as_ref().and_then(|b| s(b, k));
     let mut add = |id: &str, title: &str, key: &str, good: &str, bad: Status, note: &str| {
         v.push(match get(key) {
@@ -289,9 +299,10 @@ fn ssd(v: &mut Vec<Item>, raw: &Raw) {
     let heavy = 100.0 * raw.disk_bytes.map_or(1.0, |b| nominal_gb(b) as f64 / 256.0).max(0.5);
     v.push(item(G, "tbw", "Tổng dữ liệu đã ghi", if m.tb_written > heavy { Warn } else { Pass },
         format!("{:.1} TB ghi, {:.1} TB đọc", m.tb_written, m.tb_read), format!("Cảnh báo khi ghi trên {heavy:.0} TB với dung lượng ổ này.")));
-    v.push(item(G, "usage", "Thời gian sử dụng", Pass,
-        format!("{} giờ bật, {} lần bật nguồn, {} lần tắt đột ngột", m.power_on_hours, m.power_cycles, m.unsafe_shutdowns),
-        "Số tham khảo. Giờ bật quá thấp so với tuổi máy là bình thường vì SSD Apple không đếm lúc ngủ."));
+    v.push(item(G, "usage", "Thời gian sử dụng", Info, format!("{} giờ bật, {} lần bật nguồn", m.power_on_hours, m.power_cycles),
+        "Giờ bật thấp so với tuổi máy là bình thường vì SSD không đếm lúc ngủ."));
+    v.push(item("6. Lịch sử lỗi", "shutdowns", "Tắt nguồn đột ngột (SSD đếm)", if m.unsafe_shutdowns > 50 { Warn } else { Info },
+        format!("{} lần", m.unsafe_shutdowns), "Gồm mất điện, giữ nút nguồn, treo máy; không phân biệt được. Trên 50 lần: hỏi người bán."));
 }
 
 fn history(v: &mut Vec<Item>, raw: &Raw) {
@@ -306,6 +317,11 @@ fn history(v: &mut Vec<Item>, raw: &Raw) {
         Some(_) if young => item(G, "panics", "Kernel panic / GPU restart", NotChecked, "lịch sử quá ngắn",
             format!("{since}. Máy mới xóa nên log trống không chứng minh được gì.")),
         Some(_) => item(G, "panics", "Kernel panic / GPU restart", Pass, "Không thấy file panic", format!("{since}. macOS chỉ giữ log gần đây.")),
+    });
+    let note = "Chỉ đếm báo cáo crash của hệ thống để tham khảo. Lỗi phần cứng không gây panic thì log không cho biết chắc: dựa vào Apple Diagnostics và bài tải nặng.";
+    v.push(match raw.crashes {
+        Some(n) => item(G, "crashes", "Báo cáo crash của hệ thống", Info, format!("{n} file"), note),
+        None => item(G, "crashes", "Báo cáo crash của hệ thống", NotChecked, "không đọc được", note),
     });
 }
 
@@ -415,5 +431,6 @@ mod tests {
         assert_eq!(status(&evaluate(&raw, &exp), "panics"), NotChecked);
         assert!(is_panic("panic-full-2026-01-01.ips") && is_panic("Kernel_x.panic"));
         assert!(!is_panic("JetsamEvent-1.ips") && !is_panic("git_1.diag"));
+        assert!(is_crash("Finder-2026.ips") && !is_crash("JetsamEvent-1.ips") && !is_crash("panic-full-1.ips"));
     }
 }

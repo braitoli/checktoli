@@ -8,6 +8,8 @@ pub enum Status {
     Warn,
     Fail,
     NotChecked,
+    /// Số liệu tham khảo, không chấm đạt hay lỗi.
+    Info,
     /// Không áp dụng cho loại máy này (vd pin trên Mac mini).
     Na,
 }
@@ -19,6 +21,7 @@ impl Status {
             Status::Warn => "CẢNH BÁO",
             Status::Fail => "LỖI",
             Status::NotChecked => "CHƯA KIỂM",
+            Status::Info => "THÔNG TIN",
             Status::Na => "KHÔNG ÁP DỤNG",
         }
     }
@@ -74,8 +77,8 @@ impl Verdict {
     }
 }
 
-/// LỖI bất kỳ → không mua. Có cảnh báo → thương lượng. Còn mục bắt buộc
-/// chưa kiểm → chưa đủ dữ liệu. Chỉ khi sạch cả ba mới là MUA.
+/// LỖI bất kỳ → không mua. Còn mục bắt buộc chưa kiểm → chưa đủ dữ liệu
+/// (cảnh báo không được che mục chưa kiểm). Sau đó mới tới thương lượng và mua.
 pub fn verdict(items: &[Item]) -> (Verdict, Vec<String>) {
     let pick = |f: &dyn Fn(&Item) -> bool| -> Vec<String> {
         items
@@ -88,19 +91,22 @@ pub fn verdict(items: &[Item]) -> (Verdict, Vec<String>) {
     let warns = pick(&|i| i.status == Status::Warn);
     let missing = pick(&|i| i.critical && i.status == Status::NotChecked);
     let tag = |p: &str, v: Vec<String>| v.into_iter().map(move |s| format!("{p} {s}")).collect::<Vec<_>>();
-    let (v, mut reasons) = if !fails.is_empty() {
-        let mut r = tag("[LỖI]", fails);
-        r.extend(tag("[CẢNH BÁO]", warns));
-        (Verdict::DoNotBuy, r)
-    } else if !warns.is_empty() {
-        (Verdict::Negotiate, tag("[CẢNH BÁO]", warns))
+    let v = if !fails.is_empty() {
+        Verdict::DoNotBuy
     } else if !missing.is_empty() {
-        (Verdict::Incomplete, Vec::new())
+        Verdict::Incomplete
+    } else if !warns.is_empty() {
+        Verdict::Negotiate
     } else {
-        (Verdict::Buy, vec!["Không phát hiện lỗi hay cảnh báo ở các mục đã kiểm.".into()])
+        Verdict::Buy
     };
-    if v != Verdict::Buy {
-        reasons.extend(tag("[CHƯA KIỂM – BẮT BUỘC]", missing));
+    let mut reasons = tag("[LỖI]", fails);
+    reasons.extend(tag("[CẢNH BÁO]", warns));
+    reasons.extend(tag("[CHƯA KIỂM – BẮT BUỘC]", missing));
+    if v == Verdict::Buy {
+        reasons.push("Không có lỗi hay cảnh báo ở các mục đã kiểm.".into());
+        let rest = items.iter().filter(|i| i.status == Status::NotChecked).map(|i| i.title.clone()).collect();
+        reasons.extend(tag("[CÒN CHƯA KIỂM]", rest));
     }
     (v, reasons)
 }
@@ -120,7 +126,9 @@ mod tests {
         assert_eq!(verdict(&[it(Status::Pass, true)]).0, Verdict::Buy);
         assert_eq!(verdict(&[it(Status::NotChecked, true)]).0, Verdict::Incomplete);
         assert_eq!(verdict(&[it(Status::NotChecked, false)]).0, Verdict::Buy);
-        assert_eq!(verdict(&[it(Status::Warn, false), it(Status::NotChecked, true)]).0, Verdict::Negotiate);
+        assert_eq!(verdict(&[it(Status::Warn, false), it(Status::NotChecked, true)]).0, Verdict::Incomplete);
+        assert_eq!(verdict(&[it(Status::Warn, false), it(Status::Pass, true)]).0, Verdict::Negotiate);
+        assert!(verdict(&[it(Status::NotChecked, false)]).1.iter().any(|r| r.contains("CÒN CHƯA KIỂM")));
         assert_eq!(verdict(&[it(Status::Warn, false), it(Status::Fail, false)]).0, Verdict::DoNotBuy);
         assert_eq!(verdict(&[it(Status::Na, true)]).0, Verdict::Buy);
     }

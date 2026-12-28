@@ -17,6 +17,7 @@
   td,th{border-bottom:1px solid #d0d7de;padding:5px 8px;text-align:left;vertical-align:top}
   th{background:#f6f8fa}
   small{display:block;color:#656d76}
+  .info{color:#0969da}
   .s{white-space:nowrap;font-weight:600;width:110px}
   .pass{color:#1a7f37}.warn{color:#b54708}.fail{color:#b42318}.not_checked{color:#57606a}.na{color:#8c959f}
   .act{white-space:nowrap;text-align:right}
@@ -31,6 +32,9 @@
   #pad div{background:#eaeef2}#pad div.on{background:#2da44e}
   #color{position:fixed;inset:0;z-index:20;display:none;cursor:none}
   meter{width:100%;height:24px}
+  #printarea{display:none}
+  @media print{main,#over,#color{display:none!important}#printarea{display:block}}
+  button[data-r]:disabled{cursor:not-allowed}
   video{max-width:100%;transform:scaleX(-1);background:#000}
 </style>
 <body>
@@ -65,6 +69,7 @@
   <button data-r="pass">✔ Đạt</button><button data-r="warn">Cảnh báo</button><button data-r="fail">✘ Lỗi</button><button id="oclose">Đóng</button></header>
   <div id="stage"></div></div>
 <div id="color"></div>
+<div id="printarea"></div>
 <script>
 const $ = s => document.querySelector(s);
 const api = (p, body) => fetch('/api/' + p, {method: 'POST', body: JSON.stringify(body || {})}).then(r => r.json());
@@ -118,7 +123,14 @@ $('#stop').onclick = () => api('cancel');
 $('#rescan').onclick = async () => { $('#log').textContent = 'Đang quét…'; render(await api('rescan')); $('#log').textContent = 'Đã quét lại'; };
 $('#admin').onclick = async () => render(await api('admin'));
 $('#report').onclick = async () => { const r = await api('report'); $('#log').textContent = r.error || 'Đã lưu: ' + r.path; };
-$('#print').onclick = () => api('print');
+// In đúng báo cáo (không in màn hình app). CSS của báo cáo chỉ áp dụng khi in.
+$('#print').onclick = async () => {
+  const {html} = await api('reporthtml');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const css = doc.querySelector('style'); css.media = 'print';
+  $('#printarea').replaceChildren(css, ...doc.body.childNodes);
+  await api('print');
+};
 $('#quit').onclick = () => api('quit');
 
 $('#table').onclick = e => {
@@ -134,6 +146,7 @@ function overlay(id, info) {
   $('#otitle').textContent = st.items.find(i => i.id === id).title;
   $('#oinfo').textContent = info || '';
   $('#stage').innerHTML = '';
+  $('#over [data-r=pass]').disabled = false;
   $('#over').style.display = 'flex';
 }
 function openTest(id) { overlay(id); TESTS[id](); }
@@ -158,10 +171,13 @@ function keyboard() {
   $('#stage').innerHTML = '<p>Bấm mọi phím. Hàng F: giữ <b>fn</b> rồi bấm. Phím nguồn/Touch ID thử ở mục Touch ID. Phím không sáng = lỗi.</p>' +
     rows.map(r => '<div class="kr">' + r.map(([l, c, w]) => `<div class="k" id="k${c}" style="--w:${w || 1}">${esc(l)}</div>`).join('') + '</div>').join('');
   const total = rows.flat().length, seen = new Set();
+  // Chỉ cho chấm Đạt khi mọi phím đã sáng.
+  $('#over [data-r=pass]').disabled = true;
   window.onNativeKey = c => {
     const el = document.getElementById('k' + c);
     if (!el) return;
     el.classList.add('on'); seen.add(c);
+    $('#over [data-r=pass]').disabled = seen.size < total;
     result(`${seen.size}/${total} phím` + (seen.size < total ? ', chưa bấm: ' + rows.flat().filter(k => !seen.has(k[1])).slice(0, 8).map(k => k[0]).join(' ') : ''));
   };
   api('keys', {on: true});

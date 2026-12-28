@@ -130,6 +130,7 @@ impl App {
                 }
                 Err(e) => json!({ "error": e }),
             },
+            "/api/reporthtml" => json!({ "html": self.session.lock().unwrap().as_ref().map(|s| s.html()) }),
             "/api/print" => {
                 self.ui(Ui::Print);
                 json!({})
@@ -290,7 +291,7 @@ fn cleanup_after_exit() {
         return;
     }
     let script = format!(
-        "sleep 2; /usr/bin/tccutil reset Camera {id}; /usr/bin/tccutil reset Microphone {id}; /usr/bin/defaults delete {id}; \
+        "sleep 2; /usr/bin/tccutil reset All {id}; /usr/bin/defaults delete {id}; \
          cd \"$HOME/Library\" && /bin/rm -rf \"WebKit/{id}\" \"Caches/{id}\" \"HTTPStorages/{id}\" \"HTTPStorages/{id}.binarycookies\" \
          \"Saved Application State/{id}.savedState\" \"Preferences/{id}.plist\"; \
          for k in DARWIN_USER_TEMP_DIR DARWIN_USER_CACHE_DIR; do d=$(/usr/bin/getconf $k); \

@@ -27,12 +27,15 @@ cargo run --release -- --cli air --serial SERIAL --out /tmp/bc --load 1   # khô
 ## Đã kiểm và chưa kiểm
 
 Đã chạy thật trên MacBook Pro M4 Pro, macOS 27.3.1: quét, báo cáo, số SMART khớp `smartctl`, đo SSD, RAM,
-tải CPU/GPU 1 phút, nút Dừng, bàn phím (một số phím qua công cụ giả lập), màn chờ thử cổng, hộp thoại in, thoát và dọn.
+tải CPU/GPU 1 phút, nút Dừng, bàn phím (một số phím qua công cụ giả lập; khóa nút Đạt khi chưa đủ phím),
+màn chờ thử cổng, thoát và dọn; mở app từ ổ exFAT, báo cáo ghi trên ổ đó, mở lại còn kết quả đã chấm;
+API camera/micro có trong cửa sổ app. Bố cục in được kiểm bằng Chrome headless (chạy đúng mã nút In).
 
 Chưa kiểm được ở đây (chỉ có test dữ liệu giả hoặc chưa chạy):
 - Máy Mac mini M4 và MacBook Air M3 thật; quạt mini, cổng Ethernet/HDMI/MagSafe, cắm thiết bị thật vào từng cổng.
 - macOS 13–26.
-- Trackpad, force click, màn toàn màn hình, loa, micro, camera, Touch ID (cần người thao tác / cấp quyền).
+- File PDF xuất từ chính app (hộp thoại in đã mở được ở bản trước khi đổi sang in báo cáo).
+- Trackpad, force click, màn toàn màn hình, loa, thu micro, hình camera, Touch ID (cần người thao tác / cấp quyền).
 - Kiểm tra nâng cao bằng mật khẩu admin (định dạng kết quả `profiles show` mới có test dữ liệu giả).
 - Máy thật đang bị MDM / kernel panic; bài tải 10 phút.
 - Mở app còn cờ quarantine qua "Open Anyway" (chỉ xác nhận `spctl` từ chối). Máy build không có chứng chỉ Developer ID nên chưa công chứng.

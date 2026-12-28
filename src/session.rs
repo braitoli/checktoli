@@ -26,12 +26,14 @@ pub fn pending_items(kind: &str) -> Vec<Item> {
     add(g, "dep_server", "Hỏi máy chủ Apple: serial có thuộc tổ chức nào (cần mật khẩu admin, cần mạng)", "Bấm nút \"Kiểm tra nâng cao\".");
     let g = "1. Nhận dạng";
     add(g, "coverage", "Bảo hành / AppleCare", "Mở checkcoverage.apple.com, nhập serial: xem đúng đời máy và còn hạn đến khi nào.");
-    let g = "3. Linh kiện và ngoại hình";
+    let g = "3. Bảo mật, linh kiện, ngoại hình";
     add(g, "parts", "Lịch sử linh kiện và sửa chữa (Parts & Service)",
         "macOS 26 trở lên: Cài đặt > Cài đặt chung > Giới thiệu > Parts & Service. Mục này CHỈ hiện khi máy phát hiện đã sửa. Không có mục = đạt; \"Used\"/\"Unverified\" = cảnh báo; \"Unknown\" = lỗi. macOS cũ hơn: để CHƯA KIỂM.");
     add(g, "exterior", "Ngoại hình, ốc, vết cạy, vào nước", "Móp, cong, ốc tòe đầu, rỉ sét trong cổng, serial trên vỏ khớp serial trong máy.");
     add("6. Lịch sử lỗi", "diagnostics", "Apple Diagnostics",
         "Tắt máy. Giữ nút nguồn đến khi thấy Options, thả ra, giữ Command-D. Chọn bài kiểm, ghi mã tham chiếu: ADP000 = không lỗi. Mã khác: tra support.apple.com/102334.");
+    add("3. Bảo mật, linh kiện, ngoại hình", "recovery", "Khóa Recovery / khóa khởi động",
+        "Tắt máy, giữ nút nguồn đến khi thấy Options, chọn Options. Không được đòi mật khẩu Recovery hay tài khoản lạ (hỏi mật khẩu của chính người bán là bình thường).");
     let g = "7. Kết nối";
     let ports: &[(&str, &str)] = if air {
         &[("port_tb1", "Cổng Thunderbolt/USB-C trái (sau)"), ("port_tb2", "Cổng Thunderbolt/USB-C trái (trước)"), ("port_magsafe", "Cổng sạc MagSafe"), ("port_jack", "Giắc tai nghe 3,5 mm")]
@@ -64,7 +66,7 @@ pub fn pending_items(kind: &str) -> Vec<Item> {
         add(g, "screen", "Cổng xuất hình (màu trên màn gắn ngoài)", "Cắm HDMI/USB-C ra màn hình và xem các màu.");
     }
     for i in v.iter_mut() {
-        i.critical = matches!(i.id.as_str(), "icloud" | "erase" | "memory");
+        i.critical = matches!(i.id.as_str(), "icloud" | "erase" | "memory" | "cpu" | "screen" | "exterior" | "keyboard");
     }
     v
 }
@@ -154,7 +156,7 @@ impl Session {
     pub fn html(&self) -> String {
         let (v, reasons) = verdict(&self.items);
         let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-        let cls = |s: Status| match s { Pass => "p", Warn => "w", Fail => "f", NotChecked => "n", Na => "a" };
+        let cls = |s: Status| match s { Pass => "p", Warn => "w", Fail => "f", NotChecked => "n", Info => "i", Na => "a" };
         let count = |s: Status| self.items.iter().filter(|i| i.status == s).count();
         let mut rows = String::new();
         let mut group = "";
@@ -179,7 +181,7 @@ body{{font:13px/1.45 -apple-system,sans-serif;max-width:900px;margin:24px auto;p
 .v{{border:3px solid {color};border-radius:10px;padding:12px 16px}} .v h2{{color:{color};margin:0 0 6px}}
 table{{border-collapse:collapse;width:100%;margin-top:14px}} td,th{{border-bottom:1px solid #d0d7de;padding:5px 8px;text-align:left;vertical-align:top}}
 th{{background:#f6f8fa}} td.s{{white-space:nowrap}} small{{display:block;color:#656d76}}
-b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606a;border:1px dashed #8c959f;padding:0 4px}} b.a{{color:#8c959f}}
+b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606a;border:1px dashed #8c959f;padding:0 4px}} b.a{{color:#8c959f}} b.i{{color:#0969da}}
 @media print{{body{{margin:0}} tr{{break-inside:avoid}} *{{-webkit-print-color-adjust:exact}}}}
 </style><h1>Báo cáo kiểm tra Mac cũ</h1>
 <p>{machine}<br>Serial: <b>{serial}</b> · Kiểm lúc {at}</p>
