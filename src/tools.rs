@@ -145,6 +145,18 @@ fn executable(app: &Path, declared: &str) -> PathBuf {
     app.join("Contents/MacOS").join(name)
 }
 
+/// Chữ ký còn nguyên. Tệp app tự tải thêm vào bundle (CapCut tải model, Python ghi cache) không tính là hỏng;
+/// tệp bị sửa hay bị mất thì có.
+fn seal_intact(app: &Path) -> bool {
+    Command::new("/usr/bin/codesign").args(["--verify", "--verbose=2"]).arg(app).output()
+        .is_ok_and(|o| o.status.success() || only_added(&String::from_utf8_lossy(&o.stderr)))
+}
+
+fn only_added(report: &str) -> bool {
+    let changes: Vec<&str> = report.lines().filter(|l| l.starts_with("file ")).collect();
+    report.contains("a sealed resource is missing or invalid") && !changes.is_empty() && changes.iter().all(|l| l.starts_with("file added:"))
+}
+
 fn check_app(app: &Path, team: Option<&str>) -> Check {
     let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok().and_then(|v| v.into_dictionary());
     let get = |k: &str| info.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_string();
@@ -153,7 +165,7 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
     if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
         return broken("thiếu file chạy trong app".into());
     }
-    if !ran_ok("/usr/bin/codesign", &["--verify"], app) {
+    if !seal_intact(app) {
         return broken("chữ ký hỏng: app thiếu hoặc bị sửa file".into());
     }
     if let Some(want) = team {
@@ -747,6 +759,16 @@ mod tests {
         assert!(add_plugin_dir(&config, "/p").is_err());
         assert_eq!(fs::read_to_string(&config).unwrap(), "hỏng");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_an_app_adds_to_itself_are_not_damage() {
+        let head = "--prepared:/A.app/x\n/A.app: a sealed resource is missing or invalid\n";
+        assert!(only_added(&format!("{head}file added: /A.app/Contents/Resources/ptl.dat\n")));
+        assert!(!only_added(&format!("{head}file added: /A.app/a\nfile modified: /A.app/b\n")));
+        assert!(!only_added(&format!("{head}file missing: /A.app/b\n")));
+        assert!(!only_added("/A.app: code object is not signed at all\n"));
+        assert!(!only_added(head));
     }
 
     #[test]
