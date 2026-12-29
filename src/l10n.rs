@@ -58,6 +58,29 @@ fn apply_power(list: &mut [Value], t: &Tables) {
     }
 }
 
+/// Reads a state saved by v0.3 and older, which stored finished Vietnamese sentences.
+pub fn legacy_items(items: &mut [crate::model::Item]) {
+    const EARLIER_RUN: &str = "(lần chạy trước) ";
+    const PREVIOUS: &str = " Lần kiểm trước: ";
+    const BY_HAND: &str = "người kiểm xác nhận máy không có";
+    // Notes of the load tests hold measurements; other notes are instructions and get rewritten.
+    const MEASURED: [&str; 5] = ["cpu", "gpu", "fan", "memory", "speed"];
+    for i in items {
+        if let Some(rest) = i.note.strip_prefix(EARLIER_RUN) {
+            (i.old, i.note) = (true, rest.to_string());
+        }
+        if i.id == "x_erase" {
+            i.prev = i.note.split(PREVIOUS).nth(1).unwrap_or_default().to_string();
+        }
+        if i.value == BY_HAND {
+            i.value = crate::i18n::t(crate::session::BY_HAND_NA);
+        }
+        if !MEASURED.contains(&i.id.as_str()) {
+            i.note = String::new();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

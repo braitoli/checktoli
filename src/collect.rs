@@ -4,6 +4,8 @@ use crate::models::{self, Caps, Detected};
 use crate::l10n;
 use crate::model::{item, Item, Status, Status::*};
 use crate::sys;
+use crate::i18n::t;
+use crate::{k, tr};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -86,7 +88,7 @@ fn internal_disks() -> Vec<plist::Dictionary> {
 }
 
 pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
-    step("Nhận dạng máy");
+    step(&t("Identifying the Mac"));
     let hardware = sys::profiler("SPHardwareDataType").and_then(|v| v.into_iter().next());
     let mut ibridge = sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next());
     if let Some(b) = ibridge.as_mut() {
@@ -97,7 +99,7 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     let get = |k: &str| hardware.as_ref().and_then(|h| h[k].as_str()).unwrap_or_default();
     let generation = models::marketing_name(get("machine_model"), get("chip_type").starts_with("Apple"));
     let caps = models::caps(&Detected { hardware: hardware.as_ref(), ibridge: ibridge.as_ref(), touch_id, tb_ports, generation });
-    step("Ổ lưu trữ");
+    step(&t("Storage"));
     let disks = internal_disks();
     let size = |d: &plist::Dictionary| d.get("TotalSize").and_then(|v| v.as_unsigned_integer()).unwrap_or(0);
     let status = |d: &plist::Dictionary| d.get("SMARTStatus").and_then(|v| v.as_string()).map(String::from);
@@ -105,13 +107,13 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     let smart_status = disks.iter().find_map(|d| status(d).filter(|s| s == "Failing")).or_else(|| disks.first().and_then(status));
     let total: u64 = disks.iter().map(size).sum();
     let smart = iokit::nvme_smart();
-    step("Pin và nguồn");
+    step(&t("Battery and power"));
     let mut power = sys::profiler("SPPowerDataType");
     if let Some(p) = power.as_mut() {
         l10n::power(p);
     }
     let (battery_hours, battery_ratio) = (battery_hours(), battery_ratio());
-    step("Khóa máy và bảo mật");
+    step(&t("Locks and security"));
     let enrollment = sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20);
     let hosts = std::fs::read_to_string("/etc/hosts").ok();
     let sip = sys::stdout("/usr/bin/csrutil", &["status"], 10);
@@ -120,13 +122,13 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     let nvram = sys::stdout("/usr/sbin/nvram", &["-p"], 10);
     let disabled_services = sys::stdout("/bin/launchctl", &["print-disabled", "system"], 10);
     let launch_items = launch_items();
-    step("Lịch sử lỗi và cài đặt");
+    step(&t("Error and install history"));
     let panics = system_reports(is_panic);
     let crashes = system_reports(is_crash).map(|v| v.len());
     let setup = setup_date();
     let os_version = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into());
     let first_install_days = first_install_days();
-    step("Wi-Fi và Bluetooth");
+    step(&t("Wi-Fi and Bluetooth"));
     let wifi = sys::profiler("SPAirPortDataType");
     let bluetooth = sys::profiler("SPBluetoothDataType");
     Raw {
@@ -219,7 +221,7 @@ pub fn is_crash(name: &str) -> bool {
 fn setup_date() -> Option<(String, u64)> {
     let m = std::fs::metadata("/private/var/db/.AppleSetupDone").ok()?.modified().ok()?;
     let secs = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    let date = sys::stdout("/bin/date", &["-r", &secs.to_string(), "+%d/%m/%Y"], 5)?;
+    let date = sys::stdout("/bin/date", &["-r", &secs.to_string(), "+%Y-%m-%d"], 5)?;
     Some((date.trim().into(), m.elapsed().ok()?.as_secs() / 86400))
 }
 
@@ -286,7 +288,7 @@ fn brand_new(v: &mut [Item], raw: &Raw) {
     let used = |id: &str, v: &mut [Item]| {
         if let Some(i) = v.iter_mut().find(|i| i.id == id && i.status != Fail) {
             i.status = Warn;
-            i.note = "Cao bất thường với máy mới: máy có thể đã dùng, trưng bày hoặc đổi trả.".into();
+            i.note = t("Unusually high for a new Mac: it may have been used, displayed or returned.");
         }
     };
     if let Some(m) = &raw.smart {
@@ -303,13 +305,13 @@ fn brand_new(v: &mut [Item], raw: &Raw) {
 }
 
 /// Thị trường bán theo chữ đứng trước "/A" của Model Number (vd "MU9D3CH/A"). Mã lạ thì nói là không rõ.
-pub fn market(model_number: &str) -> Option<(&str, &'static str)> {
+pub fn market(model_number: &str) -> Option<(&str, String)> {
     const MARKETS: &[(&str, &str)] = &[
-        ("VN", "Việt Nam"), ("SA", "Đông Nam Á (tham khảo)"), ("LL", "Mỹ"), ("CH", "Trung Quốc đại lục"),
-        ("ZP", "Hồng Kông / Ma Cao"), ("ZA", "Singapore"), ("KH", "Hàn Quốc"), ("TA", "Đài Loan"), ("TH", "Thái Lan"),
-        ("HN", "Ấn Độ"), ("PP", "Philippines"), ("ID", "Indonesia"), ("AB", "Trung Đông"), ("BZ", "Brazil"), ("ZD", "Châu Âu"),
-        ("ZE", "Châu Âu"), ("FN", "Pháp"), ("RU", "Nga"), ("TU", "Thổ Nhĩ Kỳ"), ("JA", "Nhật Bản"), ("J", "Nhật Bản"), ("X", "Úc / New Zealand"),
-        ("B", "Anh"), ("D", "Đức"), ("F", "Pháp"), ("C", "Canada"), ("E", "Mexico"), ("T", "Ý"), ("Y", "Tây Ban Nha"),
+        ("VN", k!("Vietnam")), ("SA", k!("Southeast Asia (indicative)")), ("LL", k!("United States")), ("CH", k!("Mainland China")),
+        ("ZP", k!("Hong Kong / Macao")), ("ZA", k!("Singapore")), ("KH", k!("South Korea")), ("TA", k!("Taiwan")), ("TH", k!("Thailand")),
+        ("HN", k!("India")), ("PP", k!("Philippines")), ("ID", k!("Indonesia")), ("AB", k!("Middle East")), ("BZ", k!("Brazil")), ("ZD", k!("Europe")),
+        ("ZE", k!("Europe")), ("FN", k!("France")), ("RU", k!("Russia")), ("TU", k!("Turkey")), ("JA", k!("Japan")), ("J", k!("Japan")), ("X", k!("Australia / New Zealand")),
+        ("B", k!("United Kingdom")), ("D", k!("Germany")), ("F", k!("France")), ("C", k!("Canada")), ("E", k!("Mexico")), ("T", k!("Italy")), ("Y", k!("Spain")),
     ];
     let part = model_number.split_once('/')?.0;
     let end = |n: usize| part.len().checked_sub(n).and_then(|i| part.get(i..));
@@ -319,7 +321,7 @@ pub fn market(model_number: &str) -> Option<(&str, &'static str)> {
     } else {
         part.get(5..).filter(|c| !c.is_empty())?
     };
-    Some((code, MARKETS.iter().find(|(c, _)| *c == code).map_or("không rõ thị trường", |m| m.1)))
+    Some((code, MARKETS.iter().find(|(c, _)| *c == code).map_or_else(|| t("unknown market"), |m| t(m.1))))
 }
 
 fn first_number(s: &str) -> Option<u64> {
@@ -348,32 +350,33 @@ fn chip_matches(machine: &str, want: &str) -> Option<bool> {
 }
 
 fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
-    const G: &str = "1. Nhận dạng";
+    #[allow(non_snake_case)]
+    let G = &format!("1. {}", t("Identification"));
     let hw = |k: &str| raw.hardware.as_ref().and_then(|h| s(h, k)).map(str::to_string);
     // Ô tin rao để trống: chỉ hiện số đọc được, không chấm. `ok` trả None khi không hiểu ô nhập.
-    let check = |v: &mut Vec<Item>, id: &str, title: &str, val: Option<String>, want: &str, ok: &dyn Fn(&str, &str) -> Option<bool>| {
+    let check = |v: &mut Vec<Item>, id: &str, title: String, val: Option<String>, want: &str, ok: &dyn Fn(&str, &str) -> Option<bool>| {
         let want = want.trim();
         v.push(match val {
-            Some(x) if want.is_empty() => item(G, id, title, Info, x, "Đối chiếu với tin rao và hóa đơn."),
+            Some(x) if want.is_empty() => item(G, id, title, Info, x, t("Compare with the listing and the receipt.")),
             Some(x) => match ok(&x, want) {
-                Some(true) => item(G, id, title, Pass, x, "Khớp thông tin đã nhập.").crit(),
-                Some(false) => item(G, id, title, Fail, x, format!("Tin rao ghi: {want}. Không khớp.")).crit(),
-                None => item(G, id, title, NotChecked, x, format!("Không hiểu \"{want}\": bấm Sửa thông tin tin rao rồi nhập lại.")),
+                Some(true) => item(G, id, title, Pass, x, t("Matches what you entered.")).crit(),
+                Some(false) => item(G, id, title, Fail, x, tr!("The listing says: {0}. Does not match.", want)).crit(),
+                None => item(G, id, title, NotChecked, x, tr!("Could not understand \"{0}\": choose Edit listing details and enter it again.", want)),
             },
-            None => item(G, id, title, NotChecked, "không đọc được", "").crit(),
+            None => item(G, id, title, NotChecked, t("could not be read"), "").crit(),
         });
     };
     let model = hw("machine_name").map(|n| format!("{n} ({})", hw("machine_model").unwrap_or_default()));
-    check(v, "model", "Dòng máy", model, "", &|_, _| Some(true));
+    check(v, "model", t("Model line"), model, "", &|_, _| Some(true));
     let chip = hw("chip_type").or_else(|| {
         hw("cpu_type").map(|c| match hw("current_processor_speed") {
             Some(speed) => format!("{c} {speed}"),
             None => c,
         })
     });
-    check(v, "chip", "Chip", chip, &exp.chip, &chip_matches);
-    check(v, "ram", "RAM", hw("physical_memory"), &exp.ram, &|x, want| Some(first_number(x)? == first_number(want)?));
-    check(v, "ssd_size", "Dung lượng ổ trong", raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &exp.ssd, &|x, want| {
+    check(v, "chip", "Chip".into(), chip, &exp.chip, &chip_matches);
+    check(v, "ram", "RAM".into(), hw("physical_memory"), &exp.ram, &|x, want| Some(first_number(x)? == first_number(want)?));
+    check(v, "ssd_size", t("Internal drive size"), raw.disk_bytes.map(|b| format!("{} GB", nominal_gb(b))), &exp.ssd, &|x, want| {
         let n = first_number(want)?;
         let gb = if want.to_lowercase().contains('t') { n * 1000 } else { n };
         // Người bán ghi 500 hay 512 đều là một cỡ ổ.
@@ -382,43 +385,44 @@ fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     let serial = hw("serial_number");
     let want = exp.serial.trim().to_uppercase();
     v.push(match (&serial, want.is_empty()) {
-        (Some(x), false) if x.to_uppercase() == want => item(G, "serial", "Số serial", Pass, x.clone(), "Khớp serial đã nhập.").crit(),
-        (Some(x), false) => item(G, "serial", "Số serial", Fail, x.clone(), format!("KHÁC serial trên hộp / tin rao ({want}).")).crit(),
-        (Some(x), true) => item(G, "serial", "Số serial", Info, x.clone(), "Chưa nhập serial trên hộp hoặc đáy máy để đối chiếu."),
-        (None, _) => item(G, "serial", "Số serial", NotChecked, "không đọc được", "").crit(),
+        (Some(x), false) if x.to_uppercase() == want => item(G, "serial", t("Serial number"), Pass, x.clone(), t("Matches the serial you entered.")).crit(),
+        (Some(x), false) => item(G, "serial", t("Serial number"), Fail, x.clone(), tr!("DIFFERS from the serial on the box / listing ({0}).", want)).crit(),
+        (Some(x), true) => item(G, "serial", t("Serial number"), Info, x.clone(), t("Enter the serial from the box or the bottom of the Mac to compare.")),
+        (None, _) => item(G, "serial", t("Serial number"), NotChecked, t("could not be read"), "").crit(),
     });
     if let Some(m) = hw("model_number") {
         let (st, note) = match m.chars().next() {
-            Some('F') => (Warn, "Bắt đầu bằng F: máy tân trang (refurbished). Giá phải thấp hơn máy bán lẻ."),
-            Some('N') => (Warn, "Bắt đầu bằng N: máy đổi bảo hành (replacement). Hỏi rõ nguồn gốc."),
-            Some('M') => (Info, "Bắt đầu bằng M: máy bán lẻ."),
-            _ => (Info, "Tham khảo."),
+            Some('F') => (Warn, t("Starts with F: a refurbished Mac. It should cost less than a retail unit.")),
+            Some('N') => (Warn, t("Starts with N: a warranty replacement unit. Ask where it came from.")),
+            Some('M') => (Info, t("Starts with M: a retail unit.")),
+            _ => (Info, t("For reference.")),
         };
-        let sold = market(&m).map(|(code, name)| format!("{m} · mã {code}/A: {name}")).unwrap_or_else(|| m.clone());
-        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", st, sold, note));
+        let sold = market(&m).map(|(code, name)| tr!("{0} · code {1}/A: {2}", m, code, name)).unwrap_or_else(|| m.clone());
+        v.push(item(G, "part_number", t("Configuration code (Model Number)"), st, sold, note));
     }
 }
 
 fn locks(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "2. Khóa máy";
+    #[allow(non_snake_case)]
+    let G = &format!("2. {}", t("Locks"));
     let hw = raw.hardware.as_ref();
     let known_old = raw.hardware.is_some() && !raw.caps.secure_chip() && !raw.caps.family.is_empty();
     v.push(match hw.and_then(|h| s(h, "activation_lock_status")) {
-        Some("activation_lock_disabled") => item(G, "activation_lock", "Activation Lock", Pass, "Tắt", ""),
-        Some("activation_lock_enabled") => item(G, "activation_lock", "Activation Lock", Fail, "ĐANG BẬT",
-            "Người bán phải tắt Tìm (Find My) và đăng xuất iCloud, rồi chạy lại. Không trả tiền khi còn khóa."),
-        None if known_old => item(G, "activation_lock", "Activation Lock", Na, "đời máy này không có chip T2", "Vẫn phải xem người bán đã đăng xuất iCloud và tắt Tìm (Find My)."),
-        other => item(G, "activation_lock", "Activation Lock", NotChecked, other.unwrap_or("không đọc được"), ""),
+        Some("activation_lock_disabled") => item(G, "activation_lock", "Activation Lock", Pass, t("Off"), ""),
+        Some("activation_lock_enabled") => item(G, "activation_lock", "Activation Lock", Fail, t("ON"),
+            t("The seller must turn off Find My and sign out of iCloud, then run this again. Do not pay while it is locked.")),
+        None if known_old => item(G, "activation_lock", "Activation Lock", Na, t("this model has no T2 chip"), t("Still make sure the seller has signed out of iCloud and turned off Find My.")),
+        other => item(G, "activation_lock", "Activation Lock", NotChecked, other.map_or_else(|| t("could not be read"), str::to_string), ""),
     }
     .crit());
     let line = |key: &str| {
         raw.enrollment.as_deref()?.lines().find_map(|l| l.trim().strip_prefix(key)).map(|x| x.trim().to_string())
     };
     v.push(match (line("Enrolled via DEP:"), line("MDM enrollment:")) {
-        (Some(d), Some(m)) if d.starts_with("No") && m.starts_with("No") => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", Pass, "DEP: No, MDM: No",
-            "Chỉ phản ánh trạng thái đang cài. Phải xóa máy và kích hoạt lại mới chắc serial không thuộc tổ chức nào."),
-        (Some(d), Some(m)) => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", Fail, format!("DEP: {d}, MDM: {m}"), "Máy đang bị tổ chức quản lý. Không mua."),
-        _ => item(G, "mdm", "Quản trị từ xa MDM/DEP (trên máy)", NotChecked, "không đọc được", ""),
+        (Some(d), Some(m)) if d.starts_with("No") && m.starts_with("No") => item(G, "mdm", t("Remote management MDM/DEP (on this Mac)"), Pass, "DEP: No, MDM: No",
+            t("This only reflects what is installed now. Only erasing and re-activating proves the serial belongs to no organization.")),
+        (Some(d), Some(m)) => item(G, "mdm", t("Remote management MDM/DEP (on this Mac)"), Fail, format!("DEP: {d}, MDM: {m}"), t("An organization manages this Mac. Do not buy.")),
+        _ => item(G, "mdm", t("Remote management MDM/DEP (on this Mac)"), NotChecked, t("could not be read"), ""),
     }
     .crit());
     v.push(match raw.hosts.as_deref() {
@@ -428,32 +432,32 @@ fn locks(v: &mut Vec<Item>, raw: &Raw) {
                 .filter(|l| ["albert.apple.com", "iprofiles.apple.com", "mdmenrollment.apple.com", "deviceenrollment.apple.com", "gdmf.apple.com"].iter().any(|d| l.contains(d)))
                 .collect();
             if bad.is_empty() {
-                item(G, "hosts", "/etc/hosts chặn máy chủ Apple", Pass, "Không chặn", "")
+                item(G, "hosts", t("/etc/hosts blocking Apple servers"), Pass, t("Not blocked"), "")
             } else {
-                item(G, "hosts", "/etc/hosts chặn máy chủ Apple", Fail, bad.join(" | "), "Thủ thuật che khóa MDM/kích hoạt. Không mua.")
+                item(G, "hosts", t("/etc/hosts blocking Apple servers"), Fail, bad.join(" | "), t("A trick used to hide MDM/activation locks. Do not buy."))
             }
         }
-        None => item(G, "hosts", "/etc/hosts chặn máy chủ Apple", NotChecked, "không đọc được", ""),
+        None => item(G, "hosts", t("/etc/hosts blocking Apple servers"), NotChecked, t("could not be read"), ""),
     }
     .crit());
-    let title = "Dịch vụ đăng ký MDM của macOS bị tắt";
+    let title = &t("macOS MDM enrollment services disabled");
     v.push(match raw.disabled_services.as_deref().filter(|s| s.contains("disabled services")) {
         Some(out) => {
             let off = blocked_mdm_services(out);
             if off.is_empty() {
-                item(G, "mdm_block", title, Pass, "Không", "")
+                item(G, "mdm_block", title, Pass, t("No"), "")
             } else {
-                item(G, "mdm_block", title, Warn, off.join(", "), "Mặc định macOS không tắt các dịch vụ này: thủ thuật né khóa MDM hay làm vậy. Xóa máy, kích hoạt lại qua mạng rồi kiểm lại.")
+                item(G, "mdm_block", title, Warn, off.join(", "), t("macOS does not disable these by default: MDM bypass tricks do. Erase the Mac, re-activate it online and check again."))
             }
         }
-        None => item(G, "mdm_block", title, NotChecked, "không đọc được", ""),
+        None => item(G, "mdm_block", title, NotChecked, t("could not be read"), ""),
     });
-    let title = "Dịch vụ nền cài thêm";
+    let title = &t("Added background services");
     v.push(match &raw.launch_items {
-        Some(l) if l.is_empty() => item(G, "third_party", title, Info, "không có", ""),
+        Some(l) if l.is_empty() => item(G, "third_party", title, Info, t("none"), ""),
         Some(l) => item(G, "third_party", title, Info, format!("{}: {}", l.len(), l.join(", ")),
-            "Thường là phần mềm bình thường. Tên liên quan quản trị (jamf, mosyle, kandji, intune...) thì hỏi người bán."),
-        None => item(G, "third_party", title, NotChecked, "không đọc được", ""),
+            t("Usually normal software. Ask the seller about names tied to device management (jamf, mosyle, kandji, intune...).")),
+        None => item(G, "third_party", title, NotChecked, t("could not be read"), ""),
     });
 }
 
@@ -470,7 +474,8 @@ fn blocked_mdm_services(out: &str) -> Vec<String> {
 }
 
 fn security(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "3. Bảo mật, linh kiện, ngoại hình";
+    #[allow(non_snake_case)]
+    let G = &format!("3. {}", t("Security, parts, condition"));
     let get = |k: &str| raw.ibridge.as_ref().and_then(|b| s(b, k));
     let no_chip = !raw.caps.secure_chip() && !raw.caps.family.is_empty();
     // `csrutil` luôn trả tiếng Anh và có cả trên máy không có chip T2 nên được ưu tiên cho SIP.
@@ -478,37 +483,37 @@ fn security(v: &mut Vec<Item>, raw: &Raw) {
         if x.contains("status: enabled.") { Some("Enabled") } else if x.contains("status: disabled") { Some("Disabled") } else { None }
     });
     // Chỉ chấm theo giá trị biết rõ: chữ lạ là CHƯA KIỂM, không tự thành cảnh báo hay lỗi.
-    let mut add = |id: &str, title: &str, value: Option<&str>, keys: &[&str], bad: Status, note: &str| {
+    let mut add = |id: &str, title: String, value: Option<&str>, keys: &[&str], bad: Status, note: String| {
         v.push(match value {
-            Some(x) if x.trim() == keys[0] => item(G, id, title, Pass, x, ""),
-            Some(x) if keys.contains(&x.trim()) => item(G, id, title, bad, x, note),
-            Some(x) => item(G, id, title, NotChecked, x, "Không hiểu giá trị macOS trả về: xem trong Thông tin hệ thống > Controller."),
-            None if no_chip && id != "sip" => item(G, id, title, Na, "máy không có chip T2", ""),
-            None => item(G, id, title, NotChecked, "không đọc được", ""),
+            Some(x) if x.trim() == keys[0] => item(G, id, &title, Pass, x, ""),
+            Some(x) if keys.contains(&x.trim()) => item(G, id, &title, bad, x, &note),
+            Some(x) => item(G, id, &title, NotChecked, x, t("Unrecognized value from macOS: see System Information > Controller.")),
+            None if no_chip && id != "sip" => item(G, id, &title, Na, t("this Mac has no T2 chip"), ""),
+            None => item(G, id, &title, NotChecked, t("could not be read"), ""),
         });
     };
-    add("secure_boot", "Secure Boot", get("ibridge_secure_boot"), l10n::SECURE_BOOT, Warn, "Đã hạ mức bảo mật khởi động (cài kernel ngoài hoặc hệ điều hành đã sửa).");
-    add("sip", "System Integrity Protection", csrutil.or(get("ibridge_sb_sip")), l10n::ENABLED, Warn, "SIP bị tắt: máy đã bị can thiệp.");
-    add("ssv", "Signed System Volume", get("ibridge_sb_ssv"), l10n::ENABLED, Warn, "Ổ hệ thống không còn được ký.");
-    add("kext", "Cho phép mọi kernel extension", get("ibridge_sb_other_kext"), l10n::NO_YES, Warn, "Đã cho phép phần mở rộng ngoài.");
-    add("dev_mdm", "MDM được cấp quyền ở mức khởi động", get("ibridge_sb_device_mdm"), l10n::NO_YES, Fail, "Dấu hiệu máy thuộc tổ chức (ADE).");
+    add("secure_boot", "Secure Boot".into(), get("ibridge_secure_boot"), l10n::SECURE_BOOT, Warn, t("Startup security has been lowered (third-party kernels or a modified system)."));
+    add("sip", "System Integrity Protection".into(), csrutil.or(get("ibridge_sb_sip")), l10n::ENABLED, Warn, t("SIP is off: the Mac has been tampered with."));
+    add("ssv", "Signed System Volume".into(), get("ibridge_sb_ssv"), l10n::ENABLED, Warn, t("The system volume is no longer signed."));
+    add("kext", t("All kernel extensions allowed"), get("ibridge_sb_other_kext"), l10n::NO_YES, Warn, t("Third-party extensions have been allowed."));
+    add("dev_mdm", t("Boot-level MDM permission"), get("ibridge_sb_device_mdm"), l10n::NO_YES, Fail, t("A sign the Mac belongs to an organization (ADE)."));
 
     let title = "Gatekeeper";
     v.push(match raw.gatekeeper.as_deref().map(str::trim) {
-        Some("assessments enabled") => item(G, "gatekeeper", title, Pass, "Đang bật", ""),
-        Some("assessments disabled") => item(G, "gatekeeper", title, Warn, "Đã tắt", "Máy đã bị chỉnh để chạy phần mềm không rõ nguồn gốc."),
-        _ => item(G, "gatekeeper", title, NotChecked, "không đọc được", ""),
+        Some("assessments enabled") => item(G, "gatekeeper", title, Pass, t("On"), ""),
+        Some("assessments disabled") => item(G, "gatekeeper", title, Warn, t("Turned off"), t("The Mac was changed to run software of unknown origin.")),
+        _ => item(G, "gatekeeper", title, NotChecked, t("could not be read"), ""),
     });
-    let title = "Tham số khởi động (NVRAM boot-args)";
+    let title = &t("Boot arguments (NVRAM boot-args)");
     v.push(match raw.nvram.as_deref() {
         Some(all) => match all.lines().find_map(|l| l.strip_prefix("boot-args\t")).map(str::trim).filter(|a| !a.is_empty()) {
-            None => item(G, "boot_args", title, Pass, "không đặt", ""),
+            None => item(G, "boot_args", title, Pass, t("not set"), ""),
             Some(a) if ["amfi", "cs_enforcement_disable", "kext-dev-mode"].iter().any(|k| a.contains(k)) => {
-                item(G, "boot_args", title, Warn, a, "Tham số tắt lớp bảo vệ của macOS: máy đã bị can thiệp.")
+                item(G, "boot_args", title, Warn, a, t("This argument disables a macOS protection: the Mac has been tampered with."))
             }
-            Some(a) => item(G, "boot_args", title, Info, a, "Máy bình thường thường không đặt tham số này."),
+            Some(a) => item(G, "boot_args", title, Info, a, t("A normal Mac usually does not set this.")),
         },
-        None => item(G, "boot_args", title, NotChecked, "không đọc được", ""),
+        None => item(G, "boot_args", title, NotChecked, t("could not be read"), ""),
     });
 }
 
@@ -523,11 +528,12 @@ pub fn battery_values(power: &Option<Vec<Value>>) -> Battery {
 }
 
 fn battery(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "4. Pin và sạc";
+    #[allow(non_snake_case)]
+    let G = &format!("4. {}", t("Battery and charger"));
     let mut b = battery_values(&raw.power);
     // Chỉ coi là "không có pin" khi chắc đây là máy để bàn.
     if !raw.caps.laptop && !raw.caps.family.is_empty() && b.cycles.is_none() {
-        v.push(item(G, "battery", "Pin", Na, format!("{} không có pin", raw.caps.family), ""));
+        v.push(item(G, "battery", t("Battery"), Na, tr!("{0} has no battery", raw.caps.family), ""));
         return;
     }
     let computed = b.max_capacity.is_none() && raw.battery_ratio.is_some();
@@ -535,107 +541,110 @@ fn battery(v: &mut Vec<Item>, raw: &Raw) {
     v.push(match b.cycles {
         Some(c) => {
             let st = if c > 1000 { Fail } else if c > 300 { Warn } else { Pass };
-            item(G, "cycles", "Số chu kỳ sạc", st, c.to_string(), "Thiết kế 1000 chu kỳ. Trên 300: nên trừ giá.")
+            item(G, "cycles", t("Charge cycles"), st, c.to_string(), t("Designed for 1000 cycles. Above 300: ask for a lower price."))
         }
-        None => item(G, "cycles", "Số chu kỳ sạc", NotChecked, "không đọc được", ""),
+        None => item(G, "cycles", t("Charge cycles"), NotChecked, t("could not be read"), ""),
     }
     .crit());
     v.push(match b.max_capacity {
         Some(p) => {
             let st = if p < 80 { Fail } else if p < 90 { Warn } else { Pass };
-            let how = if computed { " Tính từ số của bộ điều khiển pin, có thể lệch vài phần trăm." } else { "" };
-            item(G, "capacity", "Dung lượng pin tối đa", st, format!("{p}%"), format!("Dưới 80% là pin cần thay.{how}"))
+            let how = if computed { format!(" {}", t("Computed from the battery controller, may be off by a few percent.")) } else { String::new() };
+            item(G, "capacity", t("Battery maximum capacity"), st, format!("{p}%"), format!("{}{how}", t("Below 80% the battery needs replacing.")))
         }
-        None => item(G, "capacity", "Dung lượng pin tối đa", NotChecked, "không đọc được", ""),
+        None => item(G, "capacity", t("Battery maximum capacity"), NotChecked, t("could not be read"), ""),
     }
     .crit());
     v.push(match b.condition.as_deref() {
-        Some(c @ ("Good" | "Normal")) => item(G, "condition", "Tình trạng pin", Pass, c, ""),
-        Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", "Tình trạng pin", Warn, c, "Pin đã xuống cấp."),
-        Some(c) if l10n::BATTERY.contains(&c) => item(G, "condition", "Tình trạng pin", Fail, c, "macOS đề nghị bảo dưỡng pin."),
-        Some(c) => item(G, "condition", "Tình trạng pin", NotChecked, c, "Không hiểu giá trị macOS trả về: xem Cài đặt > Pin > Tình trạng pin."),
-        None => item(G, "condition", "Tình trạng pin", NotChecked, "không đọc được", ""),
+        Some(c @ ("Good" | "Normal")) => item(G, "condition", t("Battery condition"), Pass, c, ""),
+        Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", t("Battery condition"), Warn, c, t("The battery has degraded.")),
+        Some(c) if l10n::BATTERY.contains(&c) => item(G, "condition", t("Battery condition"), Fail, c, t("macOS recommends servicing the battery.")),
+        Some(c) => item(G, "condition", t("Battery condition"), NotChecked, c, t("Unrecognized value from macOS: see Settings > Battery > Battery Health.")),
+        None => item(G, "condition", t("Battery condition"), NotChecked, t("could not be read"), ""),
     });
     let chg = section(&raw.power, "sppower_ac_charger_information");
     v.push(match chg.and_then(|c| s(c, "sppower_battery_charger_connected")) {
         Some("TRUE") => {
             let w: u32 = chg.and_then(|c| s(c, "sppower_ac_charger_watts")).and_then(|x| x.parse().ok()).unwrap_or(0);
             let st = if w == 0 { NotChecked } else { Info };
-            item(G, "charger", "Bộ sạc đang cắm", st, format!("{w} W"), "So với công suất bộ sạc kèm đời máy này. Xem tận mắt logo, cáp và ổ cắm.")
+            item(G, "charger", t("Connected charger"), st, format!("{w} W"), t("Compare with the wattage shipped with this model. Inspect the logo, cable and plug yourself."))
         }
-        _ => item(G, "charger", "Bộ sạc đang cắm", NotChecked, "chưa cắm sạc", "Cắm sạc đi kèm rồi bấm quét lại."),
+        _ => item(G, "charger", t("Connected charger"), NotChecked, t("no charger connected"), t("Plug in the included charger, then scan again.")),
     });
 }
 
 fn ssd(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "5. Ổ SSD";
+    #[allow(non_snake_case)]
+    let G = &format!("5. {}", t("SSD"));
     v.push(match raw.smart_status.as_deref() {
         Some("Verified") => item(G, "smart_status", "SMART (macOS)", Pass, "Verified", ""),
-        Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, "Failing", "Ổ sắp hỏng."),
-        Some("Not Supported") => item(G, "smart_status", "SMART (macOS)", Na, "ổ này không báo SMART", ""),
-        other => item(G, "smart_status", "SMART (macOS)", NotChecked, other.unwrap_or("không đọc được"), ""),
+        Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, "Failing", t("The drive is about to fail.")),
+        Some("Not Supported") => item(G, "smart_status", "SMART (macOS)", Na, t("this drive does not report SMART"), ""),
+        other => item(G, "smart_status", "SMART (macOS)", NotChecked, other.map_or_else(|| t("could not be read"), str::to_string), ""),
     }
     .crit());
     if raw.spinning {
-        v.push(item(G, "hdd", "Ổ cứng quay (HDD)", Warn, format!("máy có ổ quay, {} ổ trong", raw.disks),
-            "Ổ quay cũ dễ hỏng và chậm. Kiểm thêm bằng Disk Utility > First Aid."));
+        v.push(item(G, "hdd", t("Spinning hard drive (HDD)"), Warn, tr!("has a spinning drive, {0} internal drives", raw.disks),
+            t("Old spinning drives fail easily and are slow. Also run Disk Utility > First Aid.")));
     }
     let Some(m) = &raw.smart else {
         // Apple Silicon và T2 luôn dùng NVMe: không đọc được là thiếu dữ liệu. Ổ SATA thì không có log này.
-        let it = item(G, "wear", "Độ mòn SSD", NotChecked, "không đọc được SMART log NVMe", "Ổ SATA và ổ quay không có log này.");
+        let it = item(G, "wear", t("SSD wear"), NotChecked, t("could not read the NVMe SMART log"), t("SATA and spinning drives do not have this log."));
         v.push(if raw.caps.secure_chip() || raw.caps.family.is_empty() { it.crit() } else { it });
         return;
     };
     let spare_bad = m.spare < m.spare_threshold;
-    v.push(item(G, "wear", "Độ mòn SSD (percentage used)",
+    v.push(item(G, "wear", t("SSD wear (percentage used)"),
         if m.percent_used >= 80 { Fail } else if m.percent_used >= 20 { Warn } else { Pass },
-        format!("{}% tuổi thọ đã dùng", m.percent_used), "Từ 20% trở lên trên máy mới vài năm là dùng rất nặng.").crit());
-    v.push(item(G, "critical_warning", "Cờ cảnh báo của SSD",
+        tr!("{0}% of rated life used", m.percent_used), t("20% or more on a Mac only a few years old means very heavy use.")).crit());
+    v.push(item(G, "critical_warning", t("SSD warning flags"),
         if m.critical_warning != 0 || spare_bad { Fail } else { Pass },
-        format!("cờ 0x{:02x}, dự phòng {}% (ngưỡng {}%)", m.critical_warning, m.spare, m.spare_threshold), ""));
-    v.push(item(G, "media_errors", "Lỗi dữ liệu trên SSD", if m.media_errors > 0 { Fail } else { Pass },
+        tr!("flags {0}, spare {1}% (threshold {2}%)", format!("0x{:02x}", m.critical_warning), m.spare, m.spare_threshold), ""));
+    v.push(item(G, "media_errors", t("SSD data errors"), if m.media_errors > 0 { Fail } else { Pass },
         m.media_errors.to_string(), "Media and data integrity errors."));
     // Ngưỡng theo dung lượng: 100 TB cho mỗi 256 GB.
     let heavy = 100.0 * raw.disk_bytes.map_or(1.0, |b| nominal_gb(b) as f64 / 256.0).max(0.5);
-    v.push(item(G, "tbw", "Tổng dữ liệu đã ghi", if m.tb_written > heavy { Warn } else { Pass },
-        format!("{:.1} TB ghi, {:.1} TB đọc", m.tb_written, m.tb_read), format!("Cảnh báo khi ghi trên {heavy:.0} TB với dung lượng ổ này.")));
-    v.push(item(G, "usage", "Thời gian sử dụng", Info, format!("{} giờ bật, {} lần bật nguồn", m.power_on_hours, m.power_cycles),
-        "Giờ bật thấp so với tuổi máy là bình thường vì SSD không đếm lúc ngủ."));
-    if let Some(t) = m.temp_c {
-        v.push(item(G, "ssd_temp", "Nhiệt độ SSD", Info, format!("{t}°C"), "Đo lúc quét, máy đang gần như không tải."));
+    v.push(item(G, "tbw", t("Total data written"), if m.tb_written > heavy { Warn } else { Pass },
+        tr!("{0} TB written, {1} TB read", format!("{:.1}", m.tb_written), format!("{:.1}", m.tb_read)), tr!("Warns above {0} TB written for a drive of this size.", format!("{heavy:.0}"))));
+    v.push(item(G, "usage", t("Usage time"), Info, tr!("{0} hours on, {1} power cycles", m.power_on_hours, m.power_cycles),
+        t("Few hours compared with the Mac's age is normal: the SSD does not count sleep.")));
+    if let Some(deg) = m.temp_c {
+        v.push(item(G, "ssd_temp", t("SSD temperature"), Info, format!("{deg}°C"), t("Measured during the scan, with almost no load.")));
     }
     // Máy để bàn không có pin: rút điện hay cúp điện lần nào cũng được đếm, nên con số cao không nói lên gì.
     let desktop = !raw.caps.laptop && !raw.caps.family.is_empty();
     let (st, note) = if desktop {
-        (Info, "Máy để bàn không có pin nên mỗi lần cúp điện hay rút dây đều được đếm: chỉ để tham khảo.")
+        (Info, k!("Desktops have no battery, so every power cut or unplug is counted: for reference only."))
     } else {
-        (if m.unsafe_shutdowns > 50 { Warn } else { Info }, "Gồm mất điện, giữ nút nguồn, treo máy; không phân biệt được. Trên 50 lần: hỏi người bán.")
+        (if m.unsafe_shutdowns > 50 { Warn } else { Info }, k!("Includes power loss, holding the power button and freezes, which cannot be told apart. Above 50: ask the seller."))
     };
-    v.push(item("6. Lịch sử lỗi", "shutdowns", "Tắt nguồn đột ngột (SSD đếm)", st, format!("{} lần", m.unsafe_shutdowns), note));
+    v.push(item(format!("6. {}", t("Error history")), "shutdowns", t("Unsafe shutdowns (counted by the SSD)"), st, tr!("{0} times", m.unsafe_shutdowns), t(note)));
 }
 
 fn history(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "6. Lịch sử lỗi";
+    #[allow(non_snake_case)]
+    let G = &format!("6. {}", t("Error history"));
     let young = raw.setup.as_ref().is_none_or(|(_, days)| *days < 14);
-    let since = raw.setup.as_ref().map(|(d, n)| format!("macOS thiết lập ngày {d} ({n} ngày trước)")).unwrap_or_else(|| "không rõ ngày thiết lập macOS".into());
+    let since = raw.setup.as_ref().map(|(d, n)| tr!("macOS was set up on {0} ({1} days ago)", d, n)).unwrap_or_else(|| t("macOS setup date unknown"));
     v.push(match &raw.panics {
-        None => item(G, "panics", "Kernel panic / GPU restart", NotChecked, "tài khoản này không đọc được log hệ thống",
-            "Chạy app bằng tài khoản quản trị (admin), hoặc dùng nút kiểm tra nâng cao."),
+        None => item(G, "panics", "Kernel panic / GPU restart", NotChecked, t("this account cannot read system logs"),
+            t("Run the app from an administrator account, or use the advanced check button.")),
         Some(p) if !p.is_empty() => item(G, "panics", "Kernel panic / GPU restart", if p.len() >= 3 { Fail } else { Warn },
-            format!("{} file: {}", p.len(), p.iter().take(5).cloned().collect::<Vec<_>>().join(", ")), since.clone()),
-        Some(_) if young => item(G, "panics", "Kernel panic / GPU restart", NotChecked, "lịch sử quá ngắn",
-            format!("{since}. Máy mới xóa nên log trống không chứng minh được gì.")),
-        Some(_) => item(G, "panics", "Kernel panic / GPU restart", Pass, "Không thấy file panic", format!("{since}. macOS chỉ giữ log gần đây.")),
+            tr!("{0} files: {1}", p.len(), p.iter().take(5).cloned().collect::<Vec<_>>().join(", ")), since.clone()),
+        Some(_) if young => item(G, "panics", "Kernel panic / GPU restart", NotChecked, t("history too short"),
+            tr!("{0}. Freshly erased, so an empty log proves nothing.", since)),
+        Some(_) => item(G, "panics", "Kernel panic / GPU restart", Pass, t("No panic files found"), tr!("{0}. macOS only keeps recent logs.", since)),
     });
-    let note = "Chỉ đếm báo cáo crash của hệ thống để tham khảo. Lỗi phần cứng không gây panic thì log không cho biết chắc: dựa vào Apple Diagnostics và bài tải nặng.";
+    let note = &t("System crash reports are only counted for reference. Logs cannot prove hardware faults that do not cause a panic: rely on Apple Diagnostics and the stress test.");
     v.push(match raw.crashes {
-        Some(n) => item(G, "crashes", "Báo cáo crash của hệ thống", Info, format!("{n} file"), note),
-        None => item(G, "crashes", "Báo cáo crash của hệ thống", NotChecked, "không đọc được", note),
+        Some(n) => item(G, "crashes", t("System crash reports"), Info, tr!("{0} files", n), note),
+        None => item(G, "crashes", t("System crash reports"), NotChecked, t("could not be read"), note),
     });
 }
 
 fn radios(v: &mut Vec<Item>, raw: &Raw) {
-    const G: &str = "7. Kết nối";
+    #[allow(non_snake_case)]
+    let G = &format!("7. {}", t("Connectivity"));
     let iface = raw.wifi.as_ref().and_then(|w| w.first()).and_then(|w| w["spairport_airport_interfaces"].as_array())
         .and_then(|a| a.iter().find(|i| i.get("spairport_wireless_card_type").is_some()));
     v.push(match iface {
@@ -644,19 +653,19 @@ fn radios(v: &mut Vec<Item>, raw: &Raw) {
             let near = i["spairport_airport_other_local_wireless_networks"].as_array().map_or(0, |a| a.len())
                 + i.get("spairport_current_network_information").is_some() as usize;
             if near > 0 {
-                item(G, "wifi", "Wi-Fi", Pass, format!("thấy {near} mạng"), "")
+                item(G, "wifi", "Wi-Fi", Pass, tr!("sees {0} networks", near), "")
             } else {
-                item(G, "wifi", "Wi-Fi", NotChecked, "có card Wi-Fi nhưng không thấy mạng nào", "Bật Wi-Fi rồi quét lại; nếu vẫn 0 mạng là lỗi ăng-ten.")
+                item(G, "wifi", "Wi-Fi", NotChecked, t("Wi-Fi card present but no networks seen"), t("Turn Wi-Fi on and scan again; still 0 networks means an antenna fault."))
             }
         }
-        None if raw.wifi.is_some() => item(G, "wifi", "Wi-Fi", Fail, "không thấy card Wi-Fi", ""),
-        None => item(G, "wifi", "Wi-Fi", NotChecked, "không đọc được", ""),
+        None if raw.wifi.is_some() => item(G, "wifi", "Wi-Fi", Fail, t("no Wi-Fi card found"), ""),
+        None => item(G, "wifi", "Wi-Fi", NotChecked, t("could not be read"), ""),
     });
     let bt = raw.bluetooth.as_ref().and_then(|b| b.first()).and_then(|b| b.get("controller_properties"));
     v.push(match bt.and_then(|c| s(c, "controller_state")) {
-        Some("attrib_on") => item(G, "bluetooth", "Bluetooth", Pass, "Bật", "Nên ghép thử một tai nghe hoặc chuột."),
-        Some(_) => item(G, "bluetooth", "Bluetooth", NotChecked, "đang tắt", "Bật Bluetooth rồi quét lại."),
-        None => item(G, "bluetooth", "Bluetooth", NotChecked, "không đọc được", ""),
+        Some("attrib_on") => item(G, "bluetooth", "Bluetooth", Pass, t("Enabled"), t("Try pairing a headset or a mouse.")),
+        Some(_) => item(G, "bluetooth", "Bluetooth", NotChecked, t("off"), t("Turn Bluetooth on and scan again.")),
+        None => item(G, "bluetooth", "Bluetooth", NotChecked, t("could not be read"), ""),
     });
 }
 
@@ -728,13 +737,13 @@ mod tests {
         exp.new_mac = "1".into();
         let v = evaluate(&raw, &exp);
         assert_eq!((status(&v, "usage"), status(&v, "tbw")), (Warn, Pass));
-        assert_eq!(market("MU9D3CH/A"), Some(("CH", "Trung Quốc đại lục")));
+        assert_eq!(market("MU9D3CH/A"), Some(("CH", t("Mainland China"))));
         assert_eq!(market("Z1234J/A").map(|m| m.0), Some("J"));
-        assert_eq!(market("MU9D3QQ/A").map(|m| m.1), Some("không rõ thị trường"));
+        assert_eq!(market("MU9D3QQ/A").map(|m| m.1), Some(t("unknown market")));
         assert_eq!(market("MU9D3"), None);
-        assert_eq!(market("MU9D3JA/A"), Some(("JA", "Nhật Bản")));
+        assert_eq!(market("MU9D3JA/A"), Some(("JA", t("Japan"))));
         assert_eq!(market("MGN63SA/A").map(|m| m.0), Some("SA"));
-        assert_eq!(market("MNW83X/A").map(|m| m.1), Some("Úc / New Zealand"));
+        assert_eq!(market("MNW83X/A").map(|m| m.1), Some(t("Australia / New Zealand")));
         assert_eq!(market("Z1JK0004XLL/A").map(|m| m.0), Some("LL"));
     }
 

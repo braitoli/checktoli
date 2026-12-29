@@ -1,4 +1,6 @@
 //! Kết quả kiểm tra và quy tắc kết luận mua / thương lượng / không mua.
+use crate::i18n::t;
+use crate::{k, tr};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,15 +17,15 @@ pub enum Status {
 }
 
 impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Status::Pass => "ĐẠT",
-            Status::Warn => "CẢNH BÁO",
-            Status::Fail => "LỖI",
-            Status::NotChecked => "CHƯA KIỂM",
-            Status::Info => "THÔNG TIN",
-            Status::Na => "KHÔNG ÁP DỤNG",
-        }
+    pub fn label(self) -> String {
+        t(match self {
+            Status::Pass => k!("PASS"),
+            Status::Warn => k!("WARNING"),
+            Status::Fail => k!("FAIL"),
+            Status::NotChecked => k!("NOT CHECKED"),
+            Status::Info => k!("FOR INFO"),
+            Status::Na => k!("NOT APPLICABLE"),
+        })
     }
 }
 
@@ -37,9 +39,15 @@ pub struct Item {
     pub note: String,
     /// Mục bắt buộc: còn "chưa kiểm" thì không được kết luận MUA.
     pub critical: bool,
+    /// Carried over from an earlier run.
+    #[serde(default)]
+    pub old: bool,
+    /// Value seen by the earlier run when this run reads a different one.
+    #[serde(default)]
+    pub prev: String,
 }
 
-pub fn item(group: &str, id: &str, title: &str, status: Status, value: impl Into<String>, note: impl Into<String>) -> Item {
+pub fn item(group: impl Into<String>, id: &str, title: impl Into<String>, status: Status, value: impl Into<String>, note: impl Into<String>) -> Item {
     Item {
         id: id.into(),
         group: group.into(),
@@ -48,6 +56,8 @@ pub fn item(group: &str, id: &str, title: &str, status: Status, value: impl Into
         value: value.into(),
         note: note.into(),
         critical: false,
+        old: false,
+        prev: String::new(),
     }
 }
 
@@ -67,21 +77,21 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    pub fn label(self) -> &'static str {
-        match self {
-            Verdict::DoNotBuy => "KHÔNG MUA",
-            Verdict::Negotiate => "THƯƠNG LƯỢNG",
-            Verdict::Incomplete => "CHƯA ĐỦ DỮ LIỆU ĐỂ KẾT LUẬN",
-            Verdict::Buy => "MUA ĐƯỢC",
-        }
+    pub fn label(self) -> String {
+        t(match self {
+            Verdict::DoNotBuy => k!("DO NOT BUY"),
+            Verdict::Negotiate => k!("NEGOTIATE"),
+            Verdict::Incomplete => k!("NOT ENOUGH DATA TO DECIDE"),
+            Verdict::Buy => k!("OK TO BUY"),
+        })
     }
 
     /// Chữ kết luận theo mục đích: mua máy cũ hay nghiệm thu máy mới.
-    pub fn label_for(self, new_mac: bool) -> &'static str {
+    pub fn label_for(self, new_mac: bool) -> String {
         match self {
-            Verdict::DoNotBuy if new_mac => "KHÔNG NHẬN MÁY",
-            Verdict::Negotiate if new_mac => "HỎI LẠI NƠI BÁN",
-            Verdict::Buy if new_mac => "NHẬN MÁY",
+            Verdict::DoNotBuy if new_mac => t("DO NOT ACCEPT"),
+            Verdict::Negotiate if new_mac => t("CHECK WITH THE STORE"),
+            Verdict::Buy if new_mac => t("ACCEPT THE MAC"),
             v => v.label(),
         }
     }
@@ -100,7 +110,7 @@ pub fn verdict(items: &[Item]) -> (Verdict, Vec<String>) {
     let fails = pick(&|i| i.status == Status::Fail);
     let warns = pick(&|i| i.status == Status::Warn);
     let missing = pick(&|i| i.critical && i.status == Status::NotChecked);
-    let tag = |p: &str, v: Vec<String>| v.into_iter().map(move |s| format!("{p} {s}")).collect::<Vec<_>>();
+    let tag = |p: &str, v: Vec<String>| v.into_iter().map(|s| format!("[{}] {s}", t(p))).collect::<Vec<_>>();
     let v = if !fails.is_empty() {
         Verdict::DoNotBuy
     } else if !missing.is_empty() {
@@ -110,13 +120,34 @@ pub fn verdict(items: &[Item]) -> (Verdict, Vec<String>) {
     } else {
         Verdict::Buy
     };
-    let mut reasons = tag("[LỖI]", fails);
-    reasons.extend(tag("[CẢNH BÁO]", warns));
-    reasons.extend(tag("[CHƯA KIỂM – BẮT BUỘC]", missing));
+    let mut reasons = tag(k!("FAIL"), fails);
+    reasons.extend(tag(k!("WARNING"), warns));
+    reasons.extend(tag(k!("NOT CHECKED, REQUIRED"), missing));
     if v == Verdict::Buy {
-        reasons.push("Không có lỗi hay cảnh báo ở các mục đã kiểm.".into());
+        reasons.push(t("No faults or warnings in the items checked."));
         let rest = items.iter().filter(|i| i.status == Status::NotChecked).map(|i| i.title.clone()).collect();
-        reasons.extend(tag("[CÒN CHƯA KIỂM]", rest));
+        reasons.extend(tag(k!("STILL NOT CHECKED"), rest));
+    }
+    (v, reasons)
+}
+
+/// The reasons as shown on screen and in the PDF: unchecked items share one line each.
+pub fn summary(items: &[Item]) -> (Verdict, Vec<String>) {
+    let (v, mut reasons) = verdict(items);
+    let unchecked = |critical: bool| -> Vec<&str> {
+        items.iter().filter(|i| i.status == Status::NotChecked && i.critical == critical).map(|i| i.title.as_str()).collect()
+    };
+    let required = unchecked(true);
+    if !required.is_empty() {
+        reasons.truncate(reasons.len() - required.len());
+        reasons.push(tr!("Required items still not checked ({0}): {1}", required.len(), required.join("; ")));
+    }
+    if v == Verdict::Buy {
+        let rest = unchecked(false);
+        if !rest.is_empty() {
+            reasons.truncate(reasons.len() - rest.len());
+            reasons.push(tr!("Other items still not checked ({0}): {1}", rest.len(), rest.join("; ")));
+        }
     }
     (v, reasons)
 }
@@ -138,7 +169,7 @@ mod tests {
         assert_eq!(verdict(&[it(Status::NotChecked, false)]).0, Verdict::Buy);
         assert_eq!(verdict(&[it(Status::Warn, false), it(Status::NotChecked, true)]).0, Verdict::Incomplete);
         assert_eq!(verdict(&[it(Status::Warn, false), it(Status::Pass, true)]).0, Verdict::Negotiate);
-        assert!(verdict(&[it(Status::NotChecked, false)]).1.iter().any(|r| r.contains("CÒN CHƯA KIỂM")));
+        assert!(verdict(&[it(Status::NotChecked, false)]).1.iter().any(|r| r.contains("STILL NOT CHECKED")));
         assert_eq!(verdict(&[it(Status::Warn, false), it(Status::Fail, false)]).0, Verdict::DoNotBuy);
         assert_eq!(verdict(&[it(Status::Na, true)]).0, Verdict::Buy);
     }

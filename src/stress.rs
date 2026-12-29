@@ -1,5 +1,7 @@
 //! Tải CPU/GPU, kiểm tra RAM, đo tốc độ SSD. Mọi vòng lặp đều dừng được bằng cờ `cancel`.
+use crate::i18n::t;
 use crate::iokit::Smc;
+use crate::{k, tr};
 use crate::model::{item, Item, Status::*};
 use crate::models::Caps;
 use crate::sys;
@@ -9,7 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const G: &str = "8. Tải nặng";
+fn g() -> String {
+    format!("8. {}", t("Stress test"))
+}
 
 #[derive(Default)]
 pub struct Job {
@@ -60,7 +64,7 @@ const GPU_N: u64 = 1 << 19;
 
 /// Chạy GPU đến khi `stop`; trả (số lượt, số lượt sai kết quả).
 fn gpu_burn(stop: Arc<AtomicBool>, rounds: Arc<AtomicU64>) -> Result<(u64, u64), String> {
-    let dev = metal::Device::system_default().ok_or("không có thiết bị Metal")?;
+    let dev = metal::Device::system_default().ok_or_else(|| t("no Metal device"))?;
     let lib = dev.new_library_with_source(GPU_SRC, &metal::CompileOptions::new())?;
     let f = lib.get_function("burn", None)?;
     let pipe = dev.new_compute_pipeline_state_with_function(&f)?;
@@ -149,20 +153,20 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, caps: &Caps) -> Vec<Item> {
         tmax = tmax.max_by_opt(t);
         fmax = fmax.max_by_opt(f);
         state_max = state_max.max(st);
-        job.say(format!(
-            "CPU/GPU: {:.0}/{:.0} giây · nhiệt {} · quạt {} · mức nhiệt macOS {st}/3",
-            start.elapsed().as_secs_f64(), total.as_secs_f64(),
-            t.map_or("?".into(), |t| format!("{t:.0}°C")), f.map_or("không".into(), |f| format!("{f:.0} v/ph")),
+        job.say(tr!(
+            "CPU/GPU: {0}/{1} seconds · temperature {2} · fan {3} · macOS thermal state {4}/3",
+            format!("{:.0}", start.elapsed().as_secs_f64()), format!("{:.0}", total.as_secs_f64()),
+            t.map_or("?".into(), |t| format!("{t:.0}°C")), f.map_or_else(|| crate::i18n::t("none"), |f| tr!("{0} rpm", format!("{f:.0}"))), st,
         ));
     }
     stop.store(true, Relaxed);
     for w in workers {
         let _ = w.join();
     }
-    let gpu = gpu.join().unwrap_or_else(|_| Err("GPU thread lỗi".into()));
+    let gpu = gpu.join().unwrap_or_else(|_| Err(t("GPU thread failed")));
     let ran = start.elapsed().as_secs_f64();
     if job.stopped() {
-        return vec![item(G, "cpu", "Tải CPU/GPU", NotChecked, "đã dừng giữa chừng", "")];
+        return vec![item(g(), "cpu", t("CPU/GPU load"), NotChecked, t("stopped partway"), "")];
     }
 
     let mut v = Vec::new();
@@ -173,51 +177,51 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, caps: &Caps) -> Vec<Item> {
     let (cpu_rates, gpu_rates) = (after(&cpu_rates), after(&gpu_rates));
     let drop = throttle_drop(&cpu_rates);
     let limit = if fanless { 0.45 } else if caps.apple_silicon { 0.15 } else { 0.25 };
-    let note = format!(
-        "Chạy {:.0} giây trên {cores} luồng. Cảm biến nóng nhất: {} → {} (chip có thể gần hoặc quá 100°C khi tải nặng). Mức nhiệt macOS cao nhất {state_max}/3 (0 bình thường).{}",
-        ran,
+    let note = tr!(
+        "Ran {0} seconds on {1} threads. Hottest sensor: {2} → {3} (the chip may approach or exceed 100°C under load). Highest macOS thermal state {4}/3 (0 is normal).",
+        format!("{ran:.0}"), cores,
         temp_idle.map_or("?".into(), |t| format!("{t:.0}°C")),
-        tmax.map_or("?".into(), |t| format!("{t:.0}°C")),
-        if fanless { " Máy không quạt nên giảm tốc khi nóng là bình thường." } else { "" },
+        tmax.map_or("?".into(), |t| format!("{t:.0}°C")), state_max,
     );
+    let note = if fanless { format!("{note} {}", t("This Mac has no fan, so slowing down when hot is normal.")) } else { note };
     let short = ran < 300.0;
     v.push(if errs > 0 {
-        item(G, "cpu", "CPU dưới tải", Fail, format!("{errs} phép tính sai"), note)
+        item(g(), "cpu", t("CPU under load"), Fail, tr!("{0} wrong calculations", errs), note)
     } else if drop.is_some_and(|d| d > limit) || (!fanless && state_max >= 2) {
-        item(G, "cpu", "CPU dưới tải", Warn, format!("tốc độ giảm {:.0}%", drop.unwrap_or(0.0) * 100.0), note)
+        item(g(), "cpu", t("CPU under load"), Warn, tr!("speed dropped {0}%", format!("{:.0}", drop.unwrap_or(0.0) * 100.0)), note)
     } else if short {
-        item(G, "cpu", "CPU dưới tải", NotChecked, "chạy ngắn, không lỗi", format!("Cần chạy từ 5 phút mới đánh giá được nhiệt. {note}"))
+        item(g(), "cpu", t("CPU under load"), NotChecked, t("short run, no errors"), format!("{} {note}", t("Run at least 5 minutes to judge thermals.")))
     } else {
-        item(G, "cpu", "CPU dưới tải", Pass, format!("không lỗi, tốc độ giảm {:.0}%", drop.unwrap_or(0.0) * 100.0), note)
+        item(g(), "cpu", t("CPU under load"), Pass, tr!("no errors, speed dropped {0}%", format!("{:.0}", drop.unwrap_or(0.0) * 100.0)), note)
     });
     v.push(match gpu {
         Ok((n, 0)) if n > 1 => {
             let d = throttle_drop(&gpu_rates).unwrap_or(0.0);
             let st = if d > limit { Warn } else if short { NotChecked } else { Pass };
-            item(G, "gpu", "GPU dưới tải", st, format!("{n} lượt, không sai, tốc độ giảm {:.0}%", d * 100.0), "Kết quả mỗi lượt được so với lượt đầu.")
+            item(g(), "gpu", t("GPU under load"), st, tr!("{0} rounds, no errors, speed dropped {1}%", n, format!("{:.0}", d * 100.0)), t("Every round is compared with the first one."))
         }
-        Ok((n, bad)) if bad > 0 => item(G, "gpu", "GPU dưới tải", Fail, format!("{bad}/{n} lượt sai"), "Lỗi GPU."),
-        Ok(_) => item(G, "gpu", "GPU dưới tải", NotChecked, "chưa đủ lượt", ""),
-        Err(e) => item(G, "gpu", "GPU dưới tải", NotChecked, e, ""),
+        Ok((n, bad)) if bad > 0 => item(g(), "gpu", t("GPU under load"), Fail, tr!("{0}/{1} rounds wrong", bad, n), t("GPU fault.")),
+        Ok(_) => item(g(), "gpu", t("GPU under load"), NotChecked, t("not enough rounds"), ""),
+        Err(e) => item(g(), "gpu", t("GPU under load"), NotChecked, e, ""),
     });
     let fan_count = smc.as_ref().and_then(|s| s.value("FNum"));
     v.push(match (fanless, fan_count, fmax) {
-        (true, _, _) => item(G, "fan", "Quạt", Na, "đời máy này không có quạt", ""),
+        (true, _, _) => item(g(), "fan", t("Fan"), Na, t("this model has no fan"), ""),
         (false, Some(n), Some(f)) if n >= 1.0 => {
             let rest = fan_idle.map_or("?".into(), |f| format!("{f:.0}"));
-            let val = format!("lúc đầu {rest} → cao nhất {f:.0} vòng/phút");
+            let val = tr!("at start {0} → peak {1} rpm", rest, format!("{f:.0}"));
             if f < 500.0 {
                 // Apple Silicon để quạt đứng yên khi chưa nóng: chỉ lỗi khi đã chạy đủ lâu mà máy nóng thật.
                 if !short && (tmax.is_some_and(|t| t >= 85.0) || state_max >= 2) {
-                    item(G, "fan", "Quạt", Fail, val, "Quạt không quay dù máy đã nóng khi tải nặng.")
+                    item(g(), "fan", t("Fan"), Fail, val, t("The fan did not spin although the Mac got hot under load."))
                 } else {
-                    item(G, "fan", "Quạt", NotChecked, val, "Quạt chưa cần quay vì máy chưa nóng. Chạy bài tải lâu hơn (10 phút) rồi nghe tiếng quạt.")
+                    item(g(), "fan", t("Fan"), NotChecked, val, t("The fan did not need to spin because the Mac stayed cool. Run a longer test (10 minutes) and listen to the fan."))
                 }
             } else {
-                item(G, "fan", "Quạt", Pass, val, "Đặt tai nghe tiếng quạt: rè, cạ hoặc lạch cạch là phải trừ giá.")
+                item(g(), "fan", t("Fan"), Pass, val, t("Listen to the fan: grinding, scraping or rattling should lower the price."))
             }
         }
-        _ => item(G, "fan", "Quạt", NotChecked, "không đọc được cảm biến quạt", "Nghe bằng tai khi đang chạy tải."),
+        _ => item(g(), "fan", t("Fan"), NotChecked, t("could not read the fan sensor"), t("Listen with your ears while the load is running.")),
     });
     v
 }
@@ -289,7 +293,7 @@ pub fn memory(job: &Arc<Job>, cap_gb: f64) -> Vec<Item> {
                         return;
                     }
                     if t == 0 {
-                        job.say(format!("RAM: mẫu {}/7 trên {:.1} GB", p + 1, size as f64 / GIB as f64));
+                        job.say(tr!("RAM: pattern {0}/7 over {1} GB", p + 1, format!("{:.1}", size as f64 / GIB as f64)));
                     }
                     for (i, w) in buf.iter_mut().enumerate() {
                         *w = pattern(p, i as u64);
@@ -304,13 +308,13 @@ pub fn memory(job: &Arc<Job>, cap_gb: f64) -> Vec<Item> {
     });
     let gb = size as f64 / GIB as f64;
     let bad = errors.load(Relaxed);
-    let note = "Chỉ kiểm được phần RAM macOS cấp cho app; phần hệ điều hành đang dùng không kiểm được. Chạy thêm Apple Diagnostics.";
+    let note = t("Only the memory macOS grants the app can be tested, not what the system is using. Also run Apple Diagnostics.");
     let it = if bad > 0 {
-        item(G, "memory", "Kiểm tra RAM", Fail, format!("{bad} ô nhớ sai trên {gb:.1} GB"), note)
+        item(g(), "memory", t("Memory test"), Fail, tr!("{0} bad memory cells in {1} GB", bad, format!("{gb:.1}")), &note)
     } else if job.stopped() || passes.load(Relaxed) < threads * 7 {
-        item(G, "memory", "Kiểm tra RAM", NotChecked, "chưa chạy xong", note)
+        item(g(), "memory", t("Memory test"), NotChecked, t("did not finish"), &note)
     } else {
-        item(G, "memory", "Kiểm tra RAM", Pass, format!("{gb:.1} GB, 7 mẫu, không lỗi"), note)
+        item(g(), "memory", t("Memory test"), Pass, tr!("{0} GB, 7 patterns, no errors", format!("{gb:.1}")), &note)
     };
     vec![it.crit()]
 }
@@ -322,26 +326,26 @@ fn speed_floor(caps: &Caps, nvme: bool, spinning: bool) -> Option<(f64, &'static
     if spinning {
         None
     } else if nvme && caps.apple_silicon {
-        Some((1000.0, "SSD trên Mac Apple Silicon thường trên 1500 MB/s."))
+        Some((1000.0, k!("SSDs in Apple Silicon Macs usually exceed 1500 MB/s.")))
     } else if nvme {
-        Some((400.0, "SSD NVMe trên Mac Intel thường trên 700 MB/s."))
+        Some((400.0, k!("NVMe SSDs in Intel Macs usually exceed 700 MB/s.")))
     } else {
-        Some((200.0, "SSD SATA thường khoảng 400-500 MB/s."))
+        Some((200.0, k!("SATA SSDs usually reach about 400-500 MB/s.")))
     }
 }
 
 pub fn disk_speed(job: &Arc<Job>, mib: usize, caps: &Caps, nvme: bool, spinning: bool) -> Vec<Item> {
-    let it = |st, val: String, note: String| vec![item("5. Ổ SSD", "speed", "Tốc độ ổ trong", st, val, note)];
+    let it = |st, val: String, note: String| vec![item(format!("5. {}", t("SSD")), "speed", t("Internal drive speed"), st, val, note)];
     match measure(job, mib) {
         Ok((w, r, true)) => {
-            let val = format!("ghi {w:.0} MB/s, đọc {r:.0} MB/s");
-            let base = format!("Đo bằng file tạm {mib} MB trên ổ trong, đã xóa.");
+            let val = tr!("write {0} MB/s, read {1} MB/s", format!("{w:.0}"), format!("{r:.0}"));
+            let base = tr!("Measured with a {0} MB temporary file on the internal drive, since deleted.", mib);
             match speed_floor(caps, nvme, spinning) {
-                Some((floor, usual)) => it(if w < floor || r < floor { Warn } else { Pass }, val, format!("{base} {usual}")),
-                None => it(Info, val, format!("{base} Máy có ổ quay nên không chấm tốc độ.")),
+                Some((floor, usual)) => it(if w < floor || r < floor { Warn } else { Pass }, val, format!("{base} {}", t(usual))),
+                None => it(Info, val, format!("{base} {}", t("This Mac has a spinning drive, so speed is not graded."))),
             }
         }
-        Ok((.., false)) => it(Fail, "đọc lại dữ liệu bị sai".into(), "Lỗi ổ hoặc RAM.".into()),
+        Ok((.., false)) => it(Fail, t("data read back was wrong"), t("Drive or memory fault.")),
         Err(e) => it(NotChecked, e.to_string(), String::new()),
     }
 }
@@ -354,8 +358,8 @@ fn measure(job: &Job, mib: usize) -> std::io::Result<(f64, f64, bool)> {
     const CHUNK: usize = 8 << 20;
     let data: Vec<u8> = (0..CHUNK as u64 / 8).flat_map(|i| pattern(6, i).to_le_bytes()).collect();
     let chunks = (mib << 20) / CHUNK;
-    let stop = || std::io::Error::other("đã dừng");
-    job.say("SSD: đang ghi file tạm".into());
+    let stop = || std::io::Error::other(t("stopped"));
+    job.say(t("SSD: writing a temporary file"));
     let t = Instant::now();
     for _ in 0..chunks {
         if job.stopped() {
@@ -366,7 +370,7 @@ fn measure(job: &Job, mib: usize) -> std::io::Result<(f64, f64, bool)> {
     f.sync_all()?;
     let w = (chunks * CHUNK) as f64 / 1e6 / t.elapsed().as_secs_f64();
     f.rewind()?;
-    job.say("SSD: đang đọc lại".into());
+    job.say(crate::i18n::t("SSD: reading it back"));
     let mut buf = vec![0u8; CHUNK];
     let mut same = true;
     let mut spent = Duration::ZERO;

@@ -92,7 +92,7 @@ pub fn plist_out(cmd: &str, args: &[&str]) -> Option<plist::Value> {
 }
 
 pub fn now() -> String {
-    stdout("/bin/date", &["+%d/%m/%Y %H:%M"], 5)
+    stdout("/bin/date", &["+%Y-%m-%d %H:%M"], 5)
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
 }

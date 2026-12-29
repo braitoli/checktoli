@@ -1,14 +1,17 @@
 //! Lõi kiểm tra cho giao diện native: mỗi yêu cầu là (đường dẫn, JSON) → JSON.
 use crate::collect::Expect;
-use crate::model::{item, verdict, Status, Status::*};
+use crate::i18n::{self, t};
+use crate::model::{item, summary, Status, Status::*};
 use crate::session::Session;
-use crate::{fixtures, models, stress, sys, tools};
+use crate::{fixtures, k, models, stress, sys, tools, tr};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 const BUNDLE_ID: &str = "com.braitoli.checktoli";
+/// Kept beside the reports: macOS preferences are wiped when the app quits.
+const SETTINGS: &str = "settings.json";
 
 pub struct App {
     dir: PathBuf,
@@ -24,6 +27,11 @@ pub struct App {
 
 impl App {
     pub fn new(dir: PathBuf) -> Arc<App> {
+        // English unless chosen before; the environment variable is for automated runs.
+        let saved = std::fs::read(dir.join(SETTINGS)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        if let Some(code) = std::env::var("CHECKTOLI_LANG").ok().or_else(|| saved?["language"].as_str().map(String::from)) {
+            i18n::set_lang(&code);
+        }
         Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default() })
     }
 
@@ -32,11 +40,12 @@ impl App {
         let Some(s) = s.as_ref() else { return json!({ "started": false }) };
         let manual: Vec<String> = crate::session::pending_items(&s.caps).into_iter().map(|i| i.id)
             .filter(|id| !matches!(id.as_str(), "cpu" | "gpu" | "fan" | "memory" | "speed" | "dep_server")).collect();
-        let (v, reasons) = verdict(&s.items);
+        let (v, reasons) = summary(&s.items);
         json!({
             "started": true, "machine": s.machine, "serial": s.serial_read, "checkedAt": s.checked_at, "caps": s.caps, "expect": s.expect,
             "items": s.items.iter().map(|i| json!({"id": i.id, "group": i.group, "title": i.title, "status": i.status,
-                "label": i.status.label(), "value": i.value, "note": i.note, "critical": i.critical, "manual": manual.contains(&i.id)})).collect::<Vec<_>>(),
+                "label": i.status.label(), "value": i.value, "note": Session::note_of(i), "hint": i.note, "critical": i.critical, "manual": manual.contains(&i.id),
+                "byHand": i.value == t(crate::session::BY_HAND_NA)})).collect::<Vec<_>>(),
             "verdict": v.label_for(s.expect.new_mac == "1"), "newMac": s.expect.new_mac == "1", "verdictKey": v, "reasons": reasons,
             "busy": self.busy.load(Relaxed), "log": *self.job.log.lock().unwrap(), "dir": self.dir.to_string_lossy(),
         })
@@ -44,8 +53,8 @@ impl App {
 
     fn save(&self) -> Result<PathBuf, String> {
         match self.session.lock().unwrap().as_ref() {
-            Some(s) => s.save(&self.dir).map_err(|e| format!("Không ghi được vào {}: {e}", self.dir.display())),
-            None => Err("chưa bắt đầu".into()),
+            Some(s) => s.save(&self.dir).map_err(|e| tr!("Cannot write to {0}: {1}", self.dir.display(), e)),
+            None => Err(t("not started yet")),
         }
     }
 
@@ -61,7 +70,7 @@ impl App {
         let s = match fixtures::raw(fixture) {
             Some(raw) => {
                 let mut s = Session::from_raw(raw, exp, &self.dir);
-                s.machine = format!("DỮ LIỆU GIẢ LẬP · {}", s.machine);
+                s.machine = tr!("SIMULATED DATA · {0}", s.machine);
                 s
             }
             None => Session::new(exp, &self.dir, touch_id, &step),
@@ -93,7 +102,7 @@ impl App {
             Some(r) => r.os_version.clone(),
             None => sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).map(|s| s.trim().into()),
         };
-        let serial = if get("serial_number").is_empty() { "khong-ro".into() } else { get("serial_number") };
+        let serial = if get("serial_number").is_empty() { "unknown".into() } else { get("serial_number") };
         let caps = models::caps(&models::Detected { hardware: hw.as_ref(), ibridge: None, touch_id: false, tb_ports: 0, generation: None });
         let saved = crate::session::saved_expect(&self.dir, &caps, &serial);
         json!({ "saved": saved, "family": get("machine_name"), "generation": generation, "model": get("machine_model"), "chip": chip,
@@ -117,7 +126,7 @@ impl App {
             "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
             "pack": pack.id,
             "tools": pack.tools.iter().zip(&checked.1).map(|(t, c)| json!({"id": t.id, "name": t.name, "state": c.state, "version": c.version,
-                "detail": c.detail, "note": t.note, "appStore": matches!(t.install, tools::Install::AppStore { .. }),
+                "detail": c.detail, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
                 "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
             "appStore": checked.2,
             "busy": self.installer.busy.load(Relaxed),
@@ -155,9 +164,35 @@ impl App {
         });
     }
 
+    /// Runs a request and translates the reply into the current language.
     pub fn handle(self: &Arc<Self>, path: &str, body: Value) -> Value {
+        let mut reply = self.route(path, body);
+        i18n::render_json(&mut reply, i18n::lang());
+        reply
+    }
+
+    fn set_language(&self, code: &str) {
+        if !i18n::set_lang(code) {
+            return;
+        }
+        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = std::fs::write(self.dir.join(SETTINGS), json!({ "language": i18n::lang() }).to_string());
+        // Re-issue the reports already written so they match the screen.
+        if self.session.lock().unwrap().is_some() {
+            let _ = self.save();
+        }
+    }
+
+    fn route(self: &Arc<Self>, path: &str, body: Value) -> Value {
         let text = |k: &str| body[k].as_str().unwrap_or_default().to_string();
         match path {
+            // Translates a token built by the interface.
+            "render" => json!({ "text": text("text") }),
+            "lang" => {
+                self.set_language(&text("set"));
+                let languages: Vec<Value> = i18n::LANGUAGES.iter().map(|(code, name)| json!({ "code": code, "name": name })).collect();
+                json!({ "lang": i18n::lang(), "languages": languages })
+            }
             "detect" => self.detect(&text("fixture")),
             "progress" => json!({ "step": *self.step.lock().unwrap(), "log": *self.job.log.lock().unwrap(), "busy": self.busy.load(Relaxed) }),
             "state" => self.state(),
@@ -176,7 +211,7 @@ impl App {
             }
             "mark" => {
                 if let Ok(st) = serde_json::from_value::<Status>(body["status"].clone()) {
-                    let value = if body["value"].is_string() { text("value") } else { "người kiểm xác nhận".into() };
+                    let value = if body["value"].is_string() { text("value") } else { t("confirmed by the inspector") };
                     self.update(|s| s.mark(&text("id"), st, if st == NotChecked { "" } else { &value }));
                 }
                 self.state()
@@ -233,7 +268,7 @@ impl App {
                 cleanup_after_exit();
                 json!({})
             }
-            _ => json!({ "error": "không rõ" }),
+            _ => json!({ "error": t("unknown request") }),
         }
     }
 
@@ -266,7 +301,7 @@ impl App {
                 let _ = c.kill();
                 let _ = c.wait();
             }
-            *app.job.log.lock().unwrap() = if app.job.cancel.load(Relaxed) { "Đã dừng".into() } else { "Đã chạy xong".into() };
+            *app.job.log.lock().unwrap() = t(if app.job.cancel.load(Relaxed) { k!("Stopped") } else { k!("Finished") });
             app.busy.store(false, Relaxed);
         });
     }
@@ -286,12 +321,12 @@ impl App {
         self.update(|s| {
             if let (Some(f), false) = (&firmware, s.caps.apple_silicon) {
                 let st = if f == "Yes" { Fail } else { Pass };
-                s.put(item("2. Khóa máy", "firmware", "Mật khẩu firmware (Intel)", st, f.clone(), "Đang bật thì người bán phải gỡ trước khi trả tiền."));
+                s.put(item(format!("2. {}", t("Locks")), "firmware", t("Firmware password (Intel)"), st, f.clone(), t("If it is on, the seller must remove it before you pay.")));
             }
             s.mark("dep_server", dep, &first.chars().take(160).collect::<String>());
             if !panics.is_empty() {
-                s.put(item("6. Lịch sử lỗi", "panics", "Kernel panic / GPU restart", if panics.len() >= 3 { Fail } else { Warn },
-                    format!("{} file: {}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), "Đọc bằng quyền admin."));
+                s.put(item(format!("6. {}", t("Error history")), "panics", "Kernel panic / GPU restart", if panics.len() >= 3 { Fail } else { Warn },
+                    tr!("{0} files: {1}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), t("Read with administrator rights.")));
             }
         });
     }
@@ -309,32 +344,35 @@ fn dep_status(out: &str) -> Status {
 }
 
 /// Những gì đang cắm: trang so hai lần chụp để biết cổng vừa thử có nhận hay không.
-fn port_snapshot() -> Vec<String> {
+fn port_snapshot() -> Vec<Value> {
     let mut v = Vec::new();
+    // `kind` is what the port test matches on; the label is only for display.
+    let port = |kind: &str, label: String| json!({ "kind": kind, "label": label });
     if let Some(list) = sys::plist_out("/usr/sbin/ioreg", &["-a", "-r", "-c", "IOUSBHostDevice", "-l"]).and_then(|p| p.into_array()) {
         for d in list.iter().filter_map(|d| d.as_dictionary()) {
             let loc = d.get("locationID").and_then(|x| x.as_unsigned_integer()).unwrap_or(0);
-            let name = d.get("USB Product Name").and_then(|x| x.as_string()).unwrap_or("thiết bị USB");
-            v.push(format!("USB (cổng {:02x}): {name}", loc >> 24));
+            let name = d.get("USB Product Name").and_then(|x| x.as_string()).map_or_else(|| t("USB device"), String::from);
+            v.push(port("usb", tr!("USB (port {0}): {1}", format!("{:02x}", loc >> 24), name)));
         }
     }
     for bus in sys::profiler("SPThunderboltDataType").unwrap_or_default() {
         let r = &bus["receptacle_1_tag"];
         if r["receptacle_status_key"].as_str().is_some_and(|s| s != "receptacle_no_devices_connected") {
-            v.push(format!("Thunderbolt cổng {}", r["receptacle_id_key"].as_str().unwrap_or("?")));
+            v.push(port("thunderbolt", tr!("Thunderbolt port {0}", r["receptacle_id_key"].as_str().unwrap_or("?"))));
         }
     }
     for gpu in sys::profiler("SPDisplaysDataType").unwrap_or_default() {
         for d in gpu["spdisplays_ndrvs"].as_array().into_iter().flatten() {
             if d["spdisplays_connection_type"] != "spdisplays_internal" {
-                v.push(format!("Màn hình ngoài: {}", d["_name"].as_str().unwrap_or("?")));
+                v.push(port("display", tr!("External display: {0}", d["_name"].as_str().unwrap_or("?"))));
             }
         }
     }
     for dev in sys::profiler("SPAudioDataType").unwrap_or_default() {
         for d in dev["_items"].as_array().into_iter().flatten() {
             let builtin = d["coreaudio_device_transport"] == "coreaudio_device_type_builtin";
-            v.push(format!("{}: {}", if builtin { "Âm thanh trong máy" } else { "Âm thanh ngoài" }, d["_name"].as_str().unwrap_or("?")));
+            let (kind, what) = if builtin { ("audio", k!("Built-in audio: {0}")) } else { ("audio_external", k!("External audio: {0}")) };
+            v.push(port(kind, i18n::token(what, vec![d["_name"].as_str().unwrap_or("?").into()])));
         }
     }
     if let Some(out) = sys::stdout("/sbin/ifconfig", &[], 10) {
@@ -343,12 +381,12 @@ fn port_snapshot() -> Vec<String> {
             if !l.starts_with('\t') {
                 name = l.split(':').next().unwrap_or("");
             } else if name.starts_with("en") && l.trim() == "status: active" {
-                v.push(format!("Mạng đang nối: {name}"));
+                v.push(port("network", tr!("Network connected: {0}", name)));
             }
         }
     }
     if sys::stdout("/usr/sbin/ioreg", &["-r", "-c", "AppleSmartBattery"], 10).is_some_and(|s| s.contains("\"ExternalConnected\" = Yes")) {
-        v.push("Đang cấp nguồn".into());
+        v.push(port("power", t("Power connected")));
     }
     v
 }

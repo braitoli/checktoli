@@ -1,9 +1,13 @@
 //! Số liệu có bị reset hay linh kiện có bị thay không? Đối chiếu chéo các nguồn độc lập.
 //! Chỉ CẢNH BÁO khi các con số mâu thuẫn nhau; không thấy mâu thuẫn KHÔNG chứng minh là chưa reset.
 use crate::collect::{battery_values, Expect, Raw};
+use crate::i18n::t;
 use crate::model::{item, Item, Status::*};
+use crate::{k, tr};
 
-const G: &str = "6b. Số liệu có bị reset hay thay linh kiện?";
+fn g() -> String {
+    format!("6b. {}", t("Were counters reset or parts swapped?"))
+}
 /// Máy có thể được sản xuất và chạy thử trước ngày mở bán.
 const FACTORY_DAYS: i64 = 150;
 
@@ -28,16 +32,16 @@ fn parse_month(s: &str) -> Option<i64> {
     ((1..=12).contains(&m) && (2000..2100).contains(&y)).then(|| days_from_civil(y, m, 1))
 }
 
-fn x(id: &str, title: &str, warn: Vec<String>, seen: String, limit: &str) -> Item {
+fn x(id: &str, title: &str, warn: Vec<String>, seen: String, limit: String) -> Item {
     if warn.is_empty() {
-        item(G, id, title, Info, "không thấy mâu thuẫn", format!("{seen} {limit}"))
+        item(g(), id, title, Info, t("no contradiction found"), format!("{seen} {limit}"))
     } else {
-        item(G, id, title, Warn, warn.join("; "), format!("{seen} Hỏi người bán; đây là dấu hiệu đáng ngờ, không phải bằng chứng. {limit}"))
+        item(g(), id, title, Warn, warn.join("; "), format!("{seen} {} {limit}", t("Ask the seller: this is suspicious, not proof.")))
     }
 }
 
-fn skipped(id: &str, title: &str, why: &str) -> Item {
-    item(G, id, title, Info, "KHÔNG THỂ XÁC ĐỊNH", why)
+fn skipped(id: &str, title: &str, why: String) -> Item {
+    item(g(), id, title, Info, t("CANNOT BE DETERMINED"), why)
 }
 
 pub fn evaluate(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
@@ -50,75 +54,75 @@ pub fn evaluate(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
     let count = if laptop { raw.battery_hours.map(|h| h as f64) } else { None };
     let op = count;
     let op_max = count.map(|c| c * 2.0);
-    let na = |id: &str, title: &str| item(G, id, title, Na, format!("{} không có pin", raw.caps.family), "");
+    let na = |id: &str, title: &str| item(g(), id, title, Na, tr!("{0} has no battery", raw.caps.family), "");
 
     // 1. Không bộ đếm nào được chạy lâu hơn tuổi của dòng máy.
-    let title = "Giờ hoạt động so với ngày mở bán dòng máy";
+    let title = &t("Operating hours vs. model release date");
     let max_hours = raw.today.zip(release_day(raw)).map(|(t, r)| ((t - r + FACTORY_DAYS) * 24) as f64);
     v.push(match (max_hours, ssd.is_some() || op.is_some()) {
         (Some(max), true) => {
             let mut w = Vec::new();
             if let Some((h, _)) = ssd.filter(|(h, _)| *h > max) {
-                w.push(format!("SSD chạy {h:.0} giờ, nhiều hơn mức tối đa {max:.0} giờ"));
+                w.push(tr!("SSD ran {0} hours, more than the maximum of {1} hours", format!("{h:.0}"), format!("{max:.0}")));
             }
             if let Some(h) = op.filter(|h| *h > max) {
-                w.push(format!("pin chạy {h:.0} giờ, nhiều hơn mức tối đa {max:.0} giờ"));
+                w.push(tr!("battery ran {0} hours, more than the maximum of {1} hours", format!("{h:.0}"), format!("{max:.0}")));
             }
-            x("x_age", title, w, format!("Tối đa hợp lý {max:.0} giờ."), "Số thấp hơn nhiều là bình thường.")
+            x("x_age", title, w, tr!("Plausible maximum: {0} hours.", format!("{max:.0}")), t("A much lower number is normal."))
         }
-        (None, _) => skipped("x_age", title, "Không biết đời máy này mở bán năm nào."),
-        _ => skipped("x_age", title, "Không đọc được bộ đếm nào."),
+        (None, _) => skipped("x_age", title, t("The release year of this model is unknown.")),
+        _ => skipped("x_age", title, t("No counter could be read.")),
     });
 
     // 2. Ghi quá nhanh so với số giờ bật là số liệu không thể có thật.
-    let title = "Dữ liệu đã ghi so với giờ bật SSD";
+    let title = &t("Data written vs. SSD power-on hours");
     v.push(match ssd {
         Some((h, tb)) => {
             // 5 TB/giờ ≈ 1,4 GB/s liên tục suốt đời ổ.
-            let w = if tb > 1.0 && tb > h.max(0.2) * 5.0 { vec![format!("{tb:.1} TB ghi trong {h:.0} giờ")] } else { vec![] };
-            x("x_write_rate", title, w, format!("{tb:.1} TB / {h:.0} giờ."), "Chỉ bắt được số bị sửa vô lý.")
+            let w = if tb > 1.0 && tb > h.max(0.2) * 5.0 { vec![tr!("{0} TB written in {1} hours", format!("{tb:.1}"), format!("{h:.0}"))] } else { vec![] };
+            x("x_write_rate", title, w, tr!("{0} TB / {1} hours.", format!("{tb:.1}"), format!("{h:.0}")), t("Only catches implausibly edited numbers."))
         }
-        None => skipped("x_write_rate", title, "Không đọc được SMART."),
+        None => skipped("x_write_rate", title, t("SMART could not be read.")),
     });
 
     // 3. SSD gần như mới trong khi phần còn lại của máy đã dùng nhiều.
-    let title = "SSD có mới bất thường so với máy không";
+    let title = &t("Is the SSD suspiciously new for this Mac");
     // Tháng sai định dạng hoặc ở tương lai thì không dùng để cảnh báo.
     let typed = !exp.made.trim().is_empty();
     let made = parse_month(&exp.made).filter(|m| raw.today.is_some_and(|t| *m <= t));
     let used_elsewhere = [
-        bat.cycles.filter(|c| laptop && *c > 100).map(|c| format!("pin đã {c} chu kỳ")),
-        made.zip(raw.today).filter(|(m, t)| t - m > 270).map(|(m, t)| format!("sản xuất cách đây {} tháng", (t - m) / 30)),
+        bat.cycles.filter(|c| laptop && *c > 100).map(|c| tr!("battery already at {0} cycles", c)),
+        made.zip(raw.today).filter(|(m, t)| t - m > 270).map(|(m, t)| tr!("manufactured {0} months ago", (t - m) / 30)),
     ];
     let used: Vec<String> = used_elsewhere.into_iter().flatten().collect();
     v.push(match ssd {
         Some((h, tb)) if laptop || made.is_some() => {
             let w = if tb < 1.0 && h < 50.0 && !used.is_empty() {
-                vec![format!("SSD mới ghi {tb:.2} TB, {h:.0} giờ nhưng {} (máy tồn kho / gần như chưa dùng, hoặc đã thay SSD hay bo mạch)", used.join(", "))]
+                vec![tr!("SSD has only {0} TB written and {1} hours but {2} (old stock / barely used, or the SSD or logic board was replaced)", format!("{tb:.2}"), format!("{h:.0}"), used.join(", "))]
             } else {
                 vec![]
             };
-            x("x_ssd_new", title, w, format!("SSD {tb:.2} TB ghi, {h:.0} giờ."), "Xóa máy không đưa số SSD về 0, nên SSD mới bất thường gợi ý đã thay SSD hoặc bo mạch.")
+            x("x_ssd_new", title, w, tr!("SSD {0} TB written, {1} hours.", format!("{tb:.2}"), format!("{h:.0}")), t("Erasing does not reset SSD counters, so a suspiciously new SSD suggests a replaced SSD or logic board."))
         }
-        Some(_) => skipped("x_ssd_new", title, "Máy không có pin để làm đồng hồ thứ hai. Nhập tháng sản xuất để đối chiếu. SSD thay rồi restore trông giống hệt máy ít dùng."),
-        None => skipped("x_ssd_new", title, "Không đọc được SMART."),
+        Some(_) => skipped("x_ssd_new", title, t("No battery to act as a second clock. Enter the manufacture month to compare. A replaced and restored SSD looks exactly like a lightly used Mac.")),
+        None => skipped("x_ssd_new", title, t("SMART could not be read.")),
     });
 
     // 4. Pin: đồng hồ riêng của bộ điều khiển pin.
-    let title = "Pin có mới hơn SSD không (pin đã thay / bộ đếm bị reset)";
+    let title = &t("Is the battery newer than the SSD (replaced battery / reset counter)");
     v.push(if !laptop {
         na("x_battery_ssd", title)
     } else {
         match (op_max, ssd) {
             (Some(b), Some((h, _))) => {
-                let w = if h > b * 1.1 + 100.0 { vec![format!("SSD đã bật {h:.0} giờ, pin mới chạy nhiều nhất {b:.0} giờ")] } else { vec![] };
-                x("x_battery_ssd", title, w, format!("Pin {:.0}–{b:.0} giờ, SSD {h:.0} giờ.", b / 2.0), "Pin cũ lắp vào máy sẽ không bị phát hiện.")
+                let w = if h > b * 1.1 + 100.0 { vec![tr!("SSD has been on {0} hours, the battery at most {1} hours", format!("{h:.0}"), format!("{b:.0}"))] } else { vec![] };
+                x("x_battery_ssd", title, w, tr!("Battery {0}–{1} hours, SSD {2} hours.", format!("{:.0}", b / 2.0), format!("{b:.0}"), format!("{h:.0}")), t("A used battery fitted to this Mac would not be detected."))
             }
-            _ => skipped("x_battery_ssd", title, "Máy không cho đọc số giờ chạy của pin hoặc SMART."),
+            _ => skipped("x_battery_ssd", title, t("This Mac does not expose battery hours or SMART.")),
         }
     });
 
-    let title = "Chu kỳ sạc có hợp lý không";
+    let title = &t("Are the charge cycles plausible");
     v.push(if !laptop {
         na("x_battery_wear", title)
     } else {
@@ -126,65 +130,65 @@ pub fn evaluate(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
             Some(c) => {
                 let mut w = Vec::new();
                 if let Some(h) = op_max.filter(|h| c as f64 * 2.0 > *h) {
-                    w.push(format!("{c} chu kỳ trong {h:.0} giờ là quá nhanh"));
+                    w.push(tr!("{0} cycles in {1} hours is too fast", c, format!("{h:.0}")));
                 }
                 if let Some(p) = bat.max_capacity.filter(|p| c >= 500 && *p >= 100) {
-                    w.push(format!("{c} chu kỳ mà dung lượng vẫn {p}%"));
+                    w.push(tr!("{0} cycles yet capacity is still {1}%", c, p));
                 }
-                x("x_battery_wear", title, w, format!("{c} chu kỳ."), "Ít chu kỳ là bình thường nếu máy cắm sạc liên tục.")
+                x("x_battery_wear", title, w, tr!("{0} cycles.", c), t("Few cycles are normal for a Mac that stays plugged in."))
             }
-            None => skipped("x_battery_wear", title, "Không đọc được số chu kỳ."),
+            None => skipped("x_battery_wear", title, t("The cycle count could not be read.")),
         }
     });
 
     // 5. Mốc người mua đọc được: tháng sản xuất.
-    let title = "Đối chiếu với tháng sản xuất";
+    let title = &t("Check against the manufacture month");
     v.push(match (made, raw.today) {
         (Some(m), Some(t)) => {
             let hours = ((t - m + 45) * 24) as f64;
             let mut w = Vec::new();
             if release_day(raw).is_some_and(|r| m < r - FACTORY_DAYS) {
-                w.push("tháng sản xuất trước cả khi dòng máy ra mắt (kiểm lại số đã nhập)".into());
+                w.push(crate::i18n::t("manufacture month is earlier than the model launch (check what you entered)"));
             }
             if let Some((h, _)) = ssd.filter(|(h, _)| *h > hours) {
-                w.push(format!("SSD chạy {h:.0} giờ, lâu hơn thời gian từ khi sản xuất (SSD/bo mạch cũ hơn)"));
+                w.push(tr!("SSD ran {0} hours, longer than the time since manufacture (older SSD/logic board)", format!("{h:.0}")));
             }
             if let Some(b) = op.filter(|b| *b > hours + 120.0 * 24.0) {
-                w.push(format!("pin chạy {b:.0} giờ, lâu hơn thời gian từ khi sản xuất"));
+                w.push(tr!("battery ran {0} hours, longer than the time since manufacture", format!("{b:.0}")));
             }
             if let Some(b) = op_max.filter(|b| t - m > 270 && *b < hours * 0.4) {
-                w.push(format!("pin mới chạy nhiều nhất {b:.0} giờ, trẻ hơn máy nhiều (pin đã thay?)"));
+                w.push(tr!("battery ran at most {0} hours, far younger than the Mac (replaced battery?)", format!("{b:.0}")));
             }
-            x("x_made", title, w, format!("Nhập: {}.", exp.made.trim()), "Sau khi thay bo mạch, ngày này có thể là của bo mới (mới có một người dùng báo, Apple chưa xác nhận).")
+            x("x_made", title, w, tr!("Entered: {0}.", exp.made.trim()), crate::i18n::t("After a logic board replacement this date may be the new board's (one user report, not confirmed by Apple)."))
         }
-        _ if typed => skipped("x_made", title, "Tháng nhập không hợp lệ, nhập lại MM/YYYY (không ở tương lai)."),
-        _ => skipped("x_made", title, "Chưa nhập. macOS 27: Cài đặt > Cài đặt chung > Giới thiệu > Chứng nhận quy định (Regulatory Certification), dòng Date of Manufacture."),
+        _ if typed => skipped("x_made", title, t("The month is not valid: enter MM/YYYY again (not in the future).")),
+        _ => skipped("x_made", title, t("Not entered. On macOS 27: System Settings > General > About > Regulatory Certification, Date of Manufacture.")),
     });
 
     // 6. Lần cài/xóa gần nhất: thông tin, không phải lỗi (xóa máy trước khi bán là bình thường).
-    let title = "Lần xóa / cài macOS gần nhất";
+    let title = &t("Last macOS erase / install");
     v.push(match &raw.setup {
         Some((date, days)) => {
-            let mut note = String::from("Log lỗi và lịch sử cài đặt trước ngày này đã mất. Số của pin và SSD không theo đó mà về 0.");
+            let mut note = t("Error logs and install history before this date are gone. Battery and SSD counters do not reset with it.");
             if let Some(first) = raw.first_install_days.filter(|f| f.abs_diff(*days) > 3) {
-                note = format!("Lịch sử cài đặt bắt đầu cách đây {first} ngày, lệch với ngày thiết lập: mốc này không chắc. {note}");
+                note = format!("{} {note}", tr!("Install history starts {0} days ago, which does not match the setup date: this date is uncertain.", first));
             }
             if *days < 14 && ssd.is_some_and(|(_, tb)| tb > 1.0) {
-                note = format!("Máy vừa được xóa/cài lại nhưng SSD đã dùng nhiều trước đó. {note}");
+                note = format!("{} {note}", t("This Mac was just erased/reinstalled but its SSD had already been used a lot."));
             }
-            item(G, "x_erase", title, Info, format!("{date} ({days} ngày trước)"), note)
+            item(g(), "x_erase", title, Info, tr!("{0} ({1} days ago)", date, days), note)
         }
-        None => skipped("x_erase", title, "Không đọc được ngày thiết lập macOS."),
+        None => skipped("x_erase", title, t("The macOS setup date could not be read.")),
     });
 
     // 7. Những điều không phần mềm nào chứng minh được.
     for (id, title, why) in [
-        ("u_history", "Lỗi / panic trước lần xóa hoặc DFU restore", "Xóa máy xóa luôn log. Không có nguồn nào còn lại để đọc."),
-        ("u_parts", "Thay pin, SSD hoặc bo mạch bằng linh kiện cùng loại", "Bộ đếm đi theo linh kiện: thay bo mạch là đổi cả serial và số SSD. Chỉ có Parts & Service và trang bảo hành gợi ý được."),
-        ("u_tamper", "Bộ đếm bị ghi lại bằng dụng cụ chuyên dụng", "Số được sửa cho hợp lý thì không phân biệt được với số thật."),
-        ("u_serial", "Ngày sản xuất suy từ serial", "Apple dùng serial ngẫu nhiên từ 2021, không giải mã được ngày sản xuất."),
+        ("u_history", k!("Faults / panics before the last erase or DFU restore"), k!("Erasing also removes the logs. Nothing is left to read.")),
+        ("u_parts", k!("Battery, SSD or logic board swapped for a matching part"), k!("Counters travel with the part: a new logic board changes both the serial and the SSD numbers. Only Parts & Service and the coverage page can hint at it.")),
+        ("u_tamper", k!("Counters rewritten with specialist tools"), k!("Numbers edited to look plausible cannot be told apart from real ones.")),
+        ("u_serial", k!("Manufacture date derived from the serial"), k!("Apple has used random serials since 2021, so the date cannot be decoded.")),
     ] {
-        v.push(skipped(id, title, why));
+        v.push(skipped(id, &t(title), t(why)));
     }
 }
 
@@ -205,7 +209,7 @@ mod tests {
                 {"sppower_battery_cycle_count":cycles,"sppower_battery_health_maximum_capacity":format!("{cap}%")}})]),
             battery_hours: op,
             today: Some(days_from_civil(2026, 12, 28)),
-            setup: Some(("05/07/2026".into(), 176)),
+            setup: Some(("2026-07-05".into(), 176)),
             first_install_days: Some(176),
             ..Default::default()
         }
@@ -244,7 +248,7 @@ mod tests {
         fresh.setup = Some(("hôm nay".into(), 0));
         let v = run(&fresh, "air", "");
         assert!(warned(&v).is_empty());
-        assert!(v.iter().find(|i| i.id == "x_erase").unwrap().note.contains("vừa được xóa"));
+        assert!(v.iter().find(|i| i.id == "x_erase").unwrap().note.contains("just erased"));
         assert!(v.iter().all(|i| i.status != Status::Pass), "không được coi là đã chứng minh");
     }
 
@@ -285,7 +289,7 @@ mod tests {
         for bad in ["13/2024", "2024-09", "01/2030"] {
             let v = run(&raw(20_000, 0.1, Some(9000), 0, 100), "mini", bad);
             assert!(warned(&v).is_empty(), "{bad}");
-            assert!(v.iter().find(|i| i.id == "x_made").unwrap().note.contains("không hợp lệ"), "{bad}");
+            assert!(v.iter().find(|i| i.id == "x_made").unwrap().note.contains("not valid"), "{bad}");
         }
     }
 
@@ -294,8 +298,8 @@ mod tests {
         for kind in ["air", "mini"] {
             let v = run(&Raw::default(), kind, "");
             assert!(warned(&v).is_empty());
-            assert!(v.iter().all(|i| i.value != "không thấy mâu thuẫn"));
-            assert!(v.iter().filter(|i| i.id.starts_with("u_")).all(|i| i.value == "KHÔNG THỂ XÁC ĐỊNH"));
+            assert!(v.iter().all(|i| i.value != t("no contradiction found")));
+            assert!(v.iter().filter(|i| i.id.starts_with("u_")).all(|i| i.value == t("CANNOT BE DETERMINED")));
         }
     }
 }
