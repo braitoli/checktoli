@@ -1,6 +1,7 @@
 //! Thu thập dữ liệu (chỉ đọc) và đánh giá. Phần đánh giá nhận `Raw` nên test được bằng dữ liệu giả.
 use crate::iokit::{self, Smart};
 use crate::models::{self, Caps, Detected};
+use crate::l10n;
 use crate::model::{item, Item, Status, Status::*};
 use crate::sys;
 use serde::Deserialize;
@@ -59,6 +60,14 @@ pub struct Raw {
     pub spinning: bool,
     /// Kết quả `csrutil status`
     pub sip: Option<String>,
+    /// Kết quả `spctl --status`
+    pub gatekeeper: Option<String>,
+    /// Kết quả `nvram -p`
+    pub nvram: Option<String>,
+    /// Kết quả `launchctl print-disabled system`
+    pub disabled_services: Option<String>,
+    /// Tên plist trong /Library/LaunchDaemons và /Library/LaunchAgents; `None` = không đọc được
+    pub launch_items: Option<Vec<String>>,
     pub battery_ratio: Option<i64>,
 }
 
@@ -77,7 +86,10 @@ fn internal_disks() -> Vec<plist::Dictionary> {
 pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     step("Nhận dạng máy");
     let hardware = sys::profiler("SPHardwareDataType").and_then(|v| v.into_iter().next());
-    let ibridge = sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next());
+    let mut ibridge = sys::profiler("SPiBridgeDataType").and_then(|v| v.into_iter().next());
+    if let Some(b) = ibridge.as_mut() {
+        l10n::ibridge(b);
+    }
     let tb = sys::profiler("SPThunderboltDataType").unwrap_or_default();
     let tb_ports = tb.iter().filter(|b| b.get("receptacle_1_tag").is_some()).count();
     let get = |k: &str| hardware.as_ref().and_then(|h| h[k].as_str()).unwrap_or_default();
@@ -92,12 +104,20 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     let total: u64 = disks.iter().map(size).sum();
     let smart = iokit::nvme_smart();
     step("Pin và nguồn");
-    let power = sys::profiler("SPPowerDataType");
+    let mut power = sys::profiler("SPPowerDataType");
+    if let Some(p) = power.as_mut() {
+        l10n::power(p);
+    }
     let (battery_hours, battery_ratio) = (battery_hours(), battery_ratio());
     step("Khóa máy và bảo mật");
     let enrollment = sys::stdout("/usr/bin/profiles", &["status", "-type", "enrollment"], 20);
     let hosts = std::fs::read_to_string("/etc/hosts").ok();
     let sip = sys::stdout("/usr/bin/csrutil", &["status"], 10);
+    // `spctl` trả mã lỗi khi Gatekeeper tắt nên không đòi lệnh thành công.
+    let gatekeeper = sys::run("/usr/sbin/spctl", &["--status"], 10).map(|o| o.stdout);
+    let nvram = sys::stdout("/usr/sbin/nvram", &["-p"], 10);
+    let disabled_services = sys::stdout("/bin/launchctl", &["print-disabled", "system"], 10);
+    let launch_items = launch_items();
     step("Lịch sử lỗi và cài đặt");
     let panics = system_reports(is_panic);
     let crashes = system_reports(is_crash).map(|v| v.len());
@@ -129,8 +149,28 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
         disks: disks.len(),
         spinning,
         sip,
+        gatekeeper,
+        nvram,
+        disabled_services,
+        launch_items,
         battery_ratio,
     }
+}
+
+/// Dịch vụ nền cài thêm (không phải của macOS): công cụ quản trị và công cụ che MDM đều nằm ở đây.
+fn launch_items() -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for dir in ["/Library/LaunchDaemons", "/Library/LaunchAgents"] {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(n) = n.strip_suffix(".plist") {
+                names.push(n.to_string());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    Some(names)
 }
 
 /// Dung lượng tối đa theo bộ điều khiển pin, dùng khi macOS không báo phần trăm (Mac Intel).
@@ -349,35 +389,88 @@ fn locks(v: &mut Vec<Item>, raw: &Raw) {
         None => item(G, "hosts", "/etc/hosts chặn máy chủ Apple", NotChecked, "không đọc được", ""),
     }
     .crit());
+    let title = "Dịch vụ đăng ký MDM của macOS bị tắt";
+    v.push(match raw.disabled_services.as_deref().filter(|s| s.contains("disabled services")) {
+        Some(out) => {
+            let off = blocked_mdm_services(out);
+            if off.is_empty() {
+                item(G, "mdm_block", title, Pass, "Không", "")
+            } else {
+                item(G, "mdm_block", title, Warn, off.join(", "), "Mặc định macOS không tắt các dịch vụ này: thủ thuật né khóa MDM hay làm vậy. Xóa máy, kích hoạt lại qua mạng rồi kiểm lại.")
+            }
+        }
+        None => item(G, "mdm_block", title, NotChecked, "không đọc được", ""),
+    });
+    let title = "Dịch vụ nền cài thêm";
+    v.push(match &raw.launch_items {
+        Some(l) if l.is_empty() => item(G, "third_party", title, Info, "không có", ""),
+        Some(l) => item(G, "third_party", title, Info, format!("{}: {}", l.len(), l.join(", ")),
+            "Thường là phần mềm bình thường. Tên liên quan quản trị (jamf, mosyle, kandji, intune...) thì hỏi người bán."),
+        None => item(G, "third_party", title, NotChecked, "không đọc được", ""),
+    });
+}
+
+/// Chỉ tính đúng các dịch vụ đăng ký thiết bị; `mdmclient.daemon.runatboot` bị tắt sẵn trên mọi máy.
+fn blocked_mdm_services(out: &str) -> Vec<String> {
+    const WATCH: [&str; 4] = ["com.apple.ManagedClient", "com.apple.ManagedClient.enroll", "com.apple.ManagedClient.cloudconfigurationd", "com.apple.ManagedClient.startup"];
+    out.lines()
+        .filter_map(|l| l.trim().split_once("=>"))
+        .filter(|(_, state)| matches!(state.trim(), "disabled" | "true"))
+        .map(|(name, _)| name.trim().trim_matches('"'))
+        .filter(|name| WATCH.contains(name))
+        .map(String::from)
+        .collect()
 }
 
 fn security(v: &mut Vec<Item>, raw: &Raw) {
     const G: &str = "3. Bảo mật, linh kiện, ngoại hình";
     let get = |k: &str| raw.ibridge.as_ref().and_then(|b| s(b, k));
     let no_chip = !raw.caps.secure_chip() && !raw.caps.family.is_empty();
-    let mut add = |id: &str, title: &str, key: &str, good: &str, bad: Status, note: &str| {
-        v.push(match get(key) {
-            Some(x) if x.trim() == good => item(G, id, title, Pass, x, ""),
-            Some(x) => item(G, id, title, bad, x, note),
-            // Máy không có chip T2: SIP vẫn đọc được bằng csrutil, các mục khác không tồn tại.
-            None if id == "sip" && raw.sip.as_deref().is_some_and(|x| x.contains("status: enabled")) => item(G, id, title, Pass, "Enabled", ""),
-            None if id == "sip" && raw.sip.as_deref().is_some_and(|x| x.contains("status: disabled")) => item(G, id, title, bad, "Disabled", note),
+    // `csrutil` luôn trả tiếng Anh và có cả trên máy không có chip T2 nên được ưu tiên cho SIP.
+    let csrutil = raw.sip.as_deref().and_then(|x| {
+        if x.contains("status: enabled.") { Some("Enabled") } else if x.contains("status: disabled") { Some("Disabled") } else { None }
+    });
+    // Chỉ chấm theo giá trị biết rõ: chữ lạ là CHƯA KIỂM, không tự thành cảnh báo hay lỗi.
+    let mut add = |id: &str, title: &str, value: Option<&str>, keys: &[&str], bad: Status, note: &str| {
+        v.push(match value {
+            Some(x) if x.trim() == keys[0] => item(G, id, title, Pass, x, ""),
+            Some(x) if keys.contains(&x.trim()) => item(G, id, title, bad, x, note),
+            Some(x) => item(G, id, title, NotChecked, x, "Không hiểu giá trị macOS trả về: xem trong Thông tin hệ thống > Controller."),
             None if no_chip && id != "sip" => item(G, id, title, Na, "máy không có chip T2", ""),
             None => item(G, id, title, NotChecked, "không đọc được", ""),
         });
     };
-    add("secure_boot", "Secure Boot", "ibridge_secure_boot", "Full Security", Warn, "Đã hạ mức bảo mật khởi động (cài kernel ngoài hoặc hệ điều hành đã sửa).");
-    add("sip", "System Integrity Protection", "ibridge_sb_sip", "Enabled", Warn, "SIP bị tắt: máy đã bị can thiệp.");
-    add("ssv", "Signed System Volume", "ibridge_sb_ssv", "Enabled", Warn, "Ổ hệ thống không còn được ký.");
-    add("kext", "Cho phép mọi kernel extension", "ibridge_sb_other_kext", "No", Warn, "Đã cho phép phần mở rộng ngoài.");
-    add("dev_mdm", "MDM được cấp quyền ở mức khởi động", "ibridge_sb_device_mdm", "No", Fail, "Dấu hiệu máy thuộc tổ chức (ADE).");
+    add("secure_boot", "Secure Boot", get("ibridge_secure_boot"), l10n::SECURE_BOOT, Warn, "Đã hạ mức bảo mật khởi động (cài kernel ngoài hoặc hệ điều hành đã sửa).");
+    add("sip", "System Integrity Protection", csrutil.or(get("ibridge_sb_sip")), l10n::ENABLED, Warn, "SIP bị tắt: máy đã bị can thiệp.");
+    add("ssv", "Signed System Volume", get("ibridge_sb_ssv"), l10n::ENABLED, Warn, "Ổ hệ thống không còn được ký.");
+    add("kext", "Cho phép mọi kernel extension", get("ibridge_sb_other_kext"), l10n::NO_YES, Warn, "Đã cho phép phần mở rộng ngoài.");
+    add("dev_mdm", "MDM được cấp quyền ở mức khởi động", get("ibridge_sb_device_mdm"), l10n::NO_YES, Fail, "Dấu hiệu máy thuộc tổ chức (ADE).");
+
+    let title = "Gatekeeper";
+    v.push(match raw.gatekeeper.as_deref().map(str::trim) {
+        Some("assessments enabled") => item(G, "gatekeeper", title, Pass, "Đang bật", ""),
+        Some("assessments disabled") => item(G, "gatekeeper", title, Warn, "Đã tắt", "Máy đã bị chỉnh để chạy phần mềm không rõ nguồn gốc."),
+        _ => item(G, "gatekeeper", title, NotChecked, "không đọc được", ""),
+    });
+    let title = "Tham số khởi động (NVRAM boot-args)";
+    v.push(match raw.nvram.as_deref() {
+        Some(all) => match all.lines().find_map(|l| l.strip_prefix("boot-args\t")).map(str::trim).filter(|a| !a.is_empty()) {
+            None => item(G, "boot_args", title, Pass, "không đặt", ""),
+            Some(a) if ["amfi", "cs_enforcement_disable", "kext-dev-mode"].iter().any(|k| a.contains(k)) => {
+                item(G, "boot_args", title, Warn, a, "Tham số tắt lớp bảo vệ của macOS: máy đã bị can thiệp.")
+            }
+            Some(a) => item(G, "boot_args", title, Info, a, "Máy bình thường thường không đặt tham số này."),
+        },
+        None => item(G, "boot_args", title, NotChecked, "không đọc được", ""),
+    });
 }
 
 pub fn battery_values(power: &Option<Vec<Value>>) -> Battery {
     let h = section(power, "spbattery_information").and_then(|b| b.get("sppower_battery_health_info"));
     Battery {
         cycles: h.and_then(|h| h["sppower_battery_cycle_count"].as_i64()),
-        max_capacity: h.and_then(|h| s(h, "sppower_battery_health_maximum_capacity")).and_then(|x| x.trim_end_matches('%').parse().ok()),
+        // "91%" hoặc "91 %" tùy ngôn ngữ.
+        max_capacity: h.and_then(|h| s(h, "sppower_battery_health_maximum_capacity")).and_then(first_number).map(|n| n as i64),
         condition: h.and_then(|h| s(h, "sppower_battery_health")).map(String::from),
     }
 }
@@ -412,7 +505,8 @@ fn battery(v: &mut Vec<Item>, raw: &Raw) {
     v.push(match b.condition.as_deref() {
         Some(c @ ("Good" | "Normal")) => item(G, "condition", "Tình trạng pin", Pass, c, ""),
         Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", "Tình trạng pin", Warn, c, "Pin đã xuống cấp."),
-        Some(c) => item(G, "condition", "Tình trạng pin", Fail, c, "macOS đề nghị bảo dưỡng pin."),
+        Some(c) if l10n::BATTERY.contains(&c) => item(G, "condition", "Tình trạng pin", Fail, c, "macOS đề nghị bảo dưỡng pin."),
+        Some(c) => item(G, "condition", "Tình trạng pin", NotChecked, c, "Không hiểu giá trị macOS trả về: xem Cài đặt > Pin > Tình trạng pin."),
         None => item(G, "condition", "Tình trạng pin", NotChecked, "không đọc được", ""),
     });
     let chg = section(&raw.power, "sppower_ac_charger_information");
@@ -460,8 +554,17 @@ fn ssd(v: &mut Vec<Item>, raw: &Raw) {
         format!("{:.1} TB ghi, {:.1} TB đọc", m.tb_written, m.tb_read), format!("Cảnh báo khi ghi trên {heavy:.0} TB với dung lượng ổ này.")));
     v.push(item(G, "usage", "Thời gian sử dụng", Info, format!("{} giờ bật, {} lần bật nguồn", m.power_on_hours, m.power_cycles),
         "Giờ bật thấp so với tuổi máy là bình thường vì SSD không đếm lúc ngủ."));
-    v.push(item("6. Lịch sử lỗi", "shutdowns", "Tắt nguồn đột ngột (SSD đếm)", if m.unsafe_shutdowns > 50 { Warn } else { Info },
-        format!("{} lần", m.unsafe_shutdowns), "Gồm mất điện, giữ nút nguồn, treo máy; không phân biệt được. Trên 50 lần: hỏi người bán."));
+    if let Some(t) = m.temp_c {
+        v.push(item(G, "ssd_temp", "Nhiệt độ SSD", Info, format!("{t}°C"), "Đo lúc quét, máy đang gần như không tải."));
+    }
+    // Máy để bàn không có pin: rút điện hay cúp điện lần nào cũng được đếm, nên con số cao không nói lên gì.
+    let desktop = !raw.caps.laptop && !raw.caps.family.is_empty();
+    let (st, note) = if desktop {
+        (Info, "Máy để bàn không có pin nên mỗi lần cúp điện hay rút dây đều được đếm: chỉ để tham khảo.")
+    } else {
+        (if m.unsafe_shutdowns > 50 { Warn } else { Info }, "Gồm mất điện, giữ nút nguồn, treo máy; không phân biệt được. Trên 50 lần: hỏi người bán.")
+    };
+    v.push(item("6. Lịch sử lỗi", "shutdowns", "Tắt nguồn đột ngột (SSD đếm)", st, format!("{} lần", m.unsafe_shutdowns), note));
 }
 
 fn history(v: &mut Vec<Item>, raw: &Raw) {
@@ -547,6 +650,48 @@ mod tests {
             assert_eq!(status(&v, id), Pass, "{id}");
         }
         assert_eq!(verdict(&v).0, Verdict::Buy);
+    }
+
+    #[test]
+    fn healthy_desktop_is_not_warned_for_power_cuts_and_unknown_words_never_fail() {
+        let (mut raw, exp) = mini();
+        let mut d = [0u8; 512];
+        (d[3], d[4], d[144]) = (100, 99, 70);
+        raw.smart = Some(iokit::parse_smart(&d));
+        raw.ibridge = Some(json!({"ibridge_secure_boot": "?", "ibridge_sb_device_mdm": "?", "ibridge_sb_sip": "?"}));
+        raw.sip = Some("System Integrity Protection status: enabled.\n".into());
+        let v = evaluate(&raw, &exp);
+        assert_eq!(status(&v, "shutdowns"), Info);
+        assert_eq!(status(&v, "secure_boot"), NotChecked);
+        assert_eq!(status(&v, "dev_mdm"), NotChecked);
+        assert_eq!(status(&v, "sip"), Pass);
+        assert!(v.iter().all(|i| !matches!(i.status, Warn | Fail)));
+        raw.caps = crate::models::tests::of("MacBook Air", "Mac15,12", Some("Apple M3"), None);
+        assert_eq!(status(&evaluate(&raw, &exp), "shutdowns"), Warn);
+    }
+
+    #[test]
+    fn tampering_signals() {
+        let (mut raw, exp) = mini();
+        let v = evaluate(&raw, &exp);
+        for id in ["mdm_block", "gatekeeper", "boot_args"] {
+            assert_eq!(status(&v, id), NotChecked, "{id}");
+        }
+        let stock = "disabled services = {\n\t\"com.apple.mdmclient.daemon.runatboot\" => disabled\n\t\"com.apple.ManagedClient.enroll\" => enabled\n}";
+        raw.disabled_services = Some(stock.into());
+        raw.gatekeeper = Some("assessments enabled\n".into());
+        raw.nvram = Some("auto-boot\ttrue\n".into());
+        let v = evaluate(&raw, &exp);
+        for id in ["mdm_block", "gatekeeper", "boot_args"] {
+            assert_eq!(status(&v, id), Pass, "{id}");
+        }
+        raw.disabled_services = Some(stock.replace("enroll\" => enabled", "enroll\" => disabled"));
+        raw.gatekeeper = Some("assessments disabled\n".into());
+        raw.nvram = Some("boot-args\tamfi_get_out_of_my_way=1\n".into());
+        let v = evaluate(&raw, &exp);
+        for id in ["mdm_block", "gatekeeper", "boot_args"] {
+            assert_eq!(status(&v, id), Warn, "{id}");
+        }
     }
 
     #[test]

@@ -34,6 +34,7 @@ extern "C" {
     fn IOCreatePlugInInterfaceForService(
         s: IoObject, plugin_type: CFRef, iface_type: CFRef, out: *mut *mut *mut PlugIn, score: *mut i32,
     ) -> i32;
+    fn IODestroyPlugInInterface(interface: *mut *mut PlugIn) -> i32;
     fn IOServiceOpen(s: IoObject, task: u32, kind: u32, conn: *mut u32) -> i32;
     fn IOServiceClose(conn: u32) -> i32;
     fn IOConnectCallStructMethod(
@@ -73,6 +74,8 @@ pub struct Smart {
     pub power_on_hours: u128,
     pub unsafe_shutdowns: u128,
     pub media_errors: u128,
+    /// Nhiệt độ tổng hợp của ổ (°C); ổ không báo thì None
+    pub temp_c: Option<u16>,
 }
 
 pub fn parse_smart(d: &[u8; 512]) -> Smart {
@@ -90,6 +93,8 @@ pub fn parse_smart(d: &[u8; 512]) -> Smart {
         power_on_hours: n(128),
         unsafe_shutdowns: n(144),
         media_errors: n(160),
+        // Byte 1-2: Kelvin.
+        temp_c: u16::from_le_bytes([d[1], d[2]]).checked_sub(273).filter(|t| (1..150).contains(t)),
     }
 }
 
@@ -141,7 +146,8 @@ pub fn nvme_smart() -> Option<Smart> {
                         }
                         ((**iface).release)(iface as _);
                     }
-                    ((**plug).release)(plug as _);
+                    // Chỉ `Release` thì plug-in chưa dừng, user client vẫn mở đến khi app thoát.
+                    IODestroyPlugInInterface(plug);
                 }
             }
             IOObjectRelease(svc);
@@ -261,9 +267,20 @@ mod tests {
         d[5] = 7;
         d[48..56].copy_from_slice(&2_000_000u64.to_le_bytes());
         d[160] = 3;
+        d[1..3].copy_from_slice(&301u16.to_le_bytes());
         let s = parse_smart(&d);
         assert_eq!((s.spare, s.percent_used, s.media_errors), (100, 7, 3));
         assert!((s.tb_written - 1.024).abs() < 1e-9);
+        assert_eq!(s.temp_c, Some(28));
         assert_eq!(size_of::<SmcData>(), 80);
+    }
+
+    /// Đọc xong phải trả user client, nếu không smartctl và công cụ khác bị kIOReturnNoResources.
+    #[test]
+    fn smart_read_releases_user_client() {
+        let read = (0..5).filter(|_| nvme_smart().is_some()).count();
+        let out = std::process::Command::new("/usr/sbin/ioreg").args(["-c", "AppleNVMeSMARTUserClient", "-r", "-l", "-w0"]).output().unwrap();
+        let mine = format!("pid {},", std::process::id());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(&mine), "còn giữ user client (đọc được SMART: {read})");
     }
 }
