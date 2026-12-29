@@ -36,7 +36,7 @@ enum ReportPDF {
             ctx.scaleBy(x: 1, y: -1)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            text("\(r.newMac == true ? "Nghiệm thu Mac mới" : "Kiểm tra Mac cũ") · serial \(serial) · trang \(number)", 8, .regular, .gray).draw(at: CGPoint(x: margin, y: page.height - 26))
+            text(L("{0} · serial {1} · page {2}", r.newMac == true ? L("New Mac acceptance") : L("Used Mac inspection"), serial, number), 8, .regular, .gray).draw(at: CGPoint(x: margin, y: page.height - 26))
             y = margin
         }
         func end() {
@@ -58,16 +58,16 @@ enum ReportPDF {
         }
 
         begin()
-        line(text(r.newMac == true ? "Biên bản nghiệm thu Mac mới" : "Báo cáo kiểm tra Mac cũ", 20, .bold))
+        line(text(r.newMac == true ? L("New Mac acceptance report") : L("Used Mac inspection report"), 20, .bold))
         line(text(r.machine ?? "", 10))
-        line(text("Serial: \(serial) · Kiểm lúc \(r.checkedAt ?? "")", 10), gap: 12)
+        line(text(L("Serial {0} · checked at {1}", serial, r.checkedAt ?? ""), 10), gap: 12)
         let status = verdictStatus(r.verdictKey)
-        line(text("KẾT LUẬN: " + (r.verdict ?? ""), 16, .bold, color(status)), gap: 6)
+        line(text(L("RESULT: {0}", r.verdict ?? ""), 16, .bold, color(status)), gap: 6)
         for reason in r.reasons ?? [] { line(text("• " + reason, 9), gap: 2) }
         let items = r.items ?? []
         let count = { (s: String) in items.filter { $0.status == s }.count }
         y += 6
-        line(text("Đạt \(count("pass")) · Cảnh báo \(count("warn")) · Lỗi \(count("fail")) · Chưa kiểm \(count("not_checked")) · Không áp dụng \(count("na"))", 10, .semibold), gap: 10)
+        line(text(L("Passed {0} · Warnings {1} · Failed {2} · Not checked {3}", count("pass"), count("warn"), count("fail"), count("not_checked")) + " · " + L("Not applicable") + " \(count("na"))", 10, .semibold), gap: 10)
 
         var group = ""
         for i in items {
@@ -91,7 +91,8 @@ enum ReportPDF {
             y += 4
         }
         y += 8
-        line(text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận \(r.newMac == true ? "NHẬN MÁY" : "MUA ĐƯỢC"). \"Chưa kiểm\" không có nghĩa là đạt. Phần mềm không phát hiện được: linh kiện thay đã được Apple hiệu chỉnh, hư hỏng do nước chưa gây lỗi, máy gian lận chưa bị khóa, lỗi chỉ xuất hiện sau nhiều giờ.", 8, .regular, .darkGray))
+        line(text(L("* Required item: while one is not checked, the result cannot be \"{0}\". \"Not checked\" does not mean passed.", r.newMac == true ? L("ACCEPT THE MAC") : L("OK TO BUY"))
+            + " " + L("Software cannot detect: replaced parts that Apple has calibrated, liquid damage that has not failed yet, fraudulently obtained Macs that are not locked, and faults that only appear after many hours."), 8, .regular, .darkGray))
         end()
         ctx.closePDF()
         return data as Data
@@ -119,19 +120,22 @@ struct ReportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Báo cáo").font(.title2.bold())
+                Text(L("Report")).font(.title2.bold())
                 Spacer()
-                Button { save() } label: { Label("Lưu PDF và HTML", systemImage: "square.and.arrow.down") }.keyboardShortcut("s")
+                Button { save() } label: { Label(L("Save reports (PDF, HTML, Markdown, JSON)"), systemImage: "square.and.arrow.down") }.keyboardShortcut("s")
                 Button { PDFDocument(data: data)?.printOperation(for: .shared, scalingMode: .pageScaleDownToFit, autoRotate: true)?.run() } label: {
-                    Label("In…", systemImage: "printer")
+                    Label(L("Print…"), systemImage: "printer")
                 }.keyboardShortcut("p")
             }
-            if !saved.isEmpty { Text(saved).font(.callout).foregroundColor(.secondary).textSelection(.enabled) }
+            if !saved.isEmpty { Text(R(saved)).font(.callout).foregroundColor(.secondary).textSelection(.enabled) }
             PDFPreview(data: data).cornerRadius(8)
         }
         .padding(20)
         .onAppear { render(); if ProcessInfo.processInfo.environment["KT_AUTOSAVE"] == "1" { save() } }
         .onChange(of: model.report.checkedAt) { _ in render() }
+        .onChange(of: model.lang) { _ in render() }
+        // The translated report arrives after the language switch.
+        .onChange(of: model.report.verdict) { _ in render() }
     }
 
     private func render() {
@@ -144,16 +148,16 @@ struct ReportView: View {
         let data = self.data
         DispatchQueue.global().async {
             let reply = (try? JSONSerialization.jsonObject(with: Core.raw("report"))) as? [String: String] ?? [:]
-            var message = reply["error"] ?? "Không lưu được."
+            var message = reply["error"] ?? K("Could not save.")
             var file: URL?
             if let html = reply["path"] {
                 let url = URL(fileURLWithPath: html).deletingPathExtension().appendingPathExtension("pdf")
                 do {
                     try data.write(to: url)
-                    message = "Đã lưu: \(url.path)"
+                    message = K("Saved: {0}", url.path)
                     file = url
                 } catch {
-                    message = "Không ghi được PDF: \(error.localizedDescription)"
+                    message = K("Could not write the PDF: {0}", error.localizedDescription)
                 }
             }
             DispatchQueue.main.async {

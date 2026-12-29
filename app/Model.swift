@@ -20,9 +20,22 @@ final class Model: ObservableObject {
     @Published var made = ""
     @Published var newMac = false
     @Published var message = ""
+    @Published var lang = "en"
+    private(set) var languages: [Language] = []
     var autostart = false
     private var timer: Timer?
     private var scanId = 0
+
+    init() {
+        if let s = Core.language() { (lang, languages) = (s.lang, s.languages) }
+    }
+
+    /// Switches every screen and re-issues saved reports; nothing in progress is lost.
+    func setLanguage(_ code: String) {
+        guard code != lang, let s = Core.language(set: code) else { return }
+        lang = s.lang
+        if report.started { send("state") }
+    }
 
     /// Có cảm biến Touch ID (kể cả chưa đăng ký vân tay).
     static var hasTouchID: Bool {
@@ -46,20 +59,12 @@ final class Model: ObservableObject {
 
     /// Tên ngắn cho thanh bên.
     static func groupName(_ g: String) -> String {
-        let short = ["3": "Bảo mật & linh kiện", "5": "Ổ lưu trữ", "6b": "Reset & thay linh kiện"]
+        let short = ["3": L("Security & parts"), "5": L("Storage"), "6b": L("Resets & swaps")]
         return short[String(g.prefix { $0 != "." })] ?? g.range(of: ". ").map { String(g[$0.upperBound...]) } ?? g
     }
 
-    /// Gộp các mục bắt buộc chưa kiểm thành một dòng cho dễ đọc.
     var reasons: [String] {
-        let all = report.reasons ?? []
-        var out: [String] = []
-        for (tag, title) in [("[CHƯA KIỂM – BẮT BUỘC] ", "Còn %d mục bắt buộc chưa kiểm: "), ("[CÒN CHƯA KIỂM] ", "Còn %d mục khác chưa kiểm: ")] {
-            let names = all.filter { $0.hasPrefix(tag) }.map { String($0.dropFirst(tag.count)) }
-            if !names.isEmpty { out.append(String(format: title, names.count) + names.joined(separator: "; ") + ".") }
-        }
-        let rest = all.filter { !$0.hasPrefix("[CHƯA KIỂM") && !$0.hasPrefix("[CÒN CHƯA") }
-        return (rest + out).map { Model.redact ? $0.replacingOccurrences(of: report.serial ?? "-", with: "••••") : $0 }
+        (report.reasons ?? []).map { Model.redact ? $0.replacingOccurrences(of: report.serial ?? "-", with: "••••") : $0 }
     }
 
     func count(_ status: String, in group: String? = nil) -> Int {
@@ -118,10 +123,10 @@ final class Model: ObservableObject {
     }
 
     func rescan() {
-        message = "Đang quét lại…"
+        message = K("Scanning again…")
         Core.call(Report.self, "rescan") {
             self.apply($0)
-            self.message = "Đã quét lại."
+            self.message = K("Scanned again.")
         }
     }
 

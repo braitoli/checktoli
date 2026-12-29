@@ -166,7 +166,7 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
     let version = get("CFBundleShortVersionString");
     let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why };
     if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
-        return broken(i18n::t("the app is missing its executable").into());
+        return broken(i18n::t("the app is missing its executable"));
     }
     if !seal_intact(app) {
         return broken(i18n::t("broken signature: files in the app are missing or changed"));
@@ -437,7 +437,7 @@ impl Installer {
         if let Some(want) = sha {
             let got = sys::stdout("/usr/bin/shasum", &["-a", "256", &file.display().to_string()], 600).unwrap_or_default();
             if got.split_whitespace().next() != Some(want) {
-                return Err(i18n::t("the downloaded file's sha256 does not match").into());
+                return Err(i18n::t("the downloaded file's sha256 does not match"));
             }
         }
         let mount = work.join("mnt");
@@ -481,10 +481,10 @@ impl Installer {
             fits_this_mac(&staged, os_major)?;
             // Không dùng `--strict`: nó loại cả app đã công chứng chỉ vì còn thuộc tính Finder trong DMG (ego lite).
             if !ran_ok("/usr/bin/codesign", &["--verify", "--deep"], &staged) {
-                return Err(i18n::t("the app's signature is not valid").into());
+                return Err(i18n::t("the app's signature is not valid"));
             }
             if !ran_ok("/usr/sbin/spctl", &["--assess", "--type", "execute"], &staged) {
-                return Err(i18n::t("Gatekeeper rejected this app (not notarized by Apple)").into());
+                return Err(i18n::t("Gatekeeper rejected this app (not notarized by Apple)"));
             }
             let got = team_of(&staged).unwrap_or_default();
             if t.team.as_deref().is_some_and(|w| w != got) {
@@ -507,7 +507,7 @@ impl Installer {
         match &t.install {
             Install::Cask { token } => {
                 if !token.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c)) {
-                    return Err(i18n::t("invalid cask name").into());
+                    return Err(i18n::t("invalid cask name"));
                 }
                 let file = work.join("cask.json");
                 self.download(&t.id, &format!("https://formulae.brew.sh/api/cask/{token}.json"), &file, work)?;
@@ -534,7 +534,7 @@ impl Installer {
             Install::Brew { formulae } => self.install_brew(t, formulae, work)?,
             Install::Npm { package } => {
                 if !safe_name(package) {
-                    return Err(i18n::t("invalid npm package name").into());
+                    return Err(i18n::t("invalid npm package name"));
                 }
                 let npm = find_in(&bin_dirs(), "npm").ok_or_else(|| tr!("install {0} first", "Node.js"))?;
                 let mut c = Command::new(npm);
@@ -550,7 +550,7 @@ impl Installer {
 
     fn install_homebrew(&self, t: &Tool, url: &str, work: &Path) -> Result<(), String> {
         if cfg!(target_arch = "x86_64") {
-            return Err(i18n::t("Homebrew no longer supports new installs on Intel Macs").into());
+            return Err(i18n::t("Homebrew no longer supports new installs on Intel Macs"));
         }
         let file = work.join("install.sh");
         self.download(&t.id, url, &file, work)?;
@@ -577,7 +577,7 @@ impl Installer {
 
     fn install_brew(&self, t: &Tool, formulae: &[String], work: &Path) -> Result<(), String> {
         if !formulae.iter().all(|f| safe_name(f)) {
-            return Err(i18n::t("invalid formula name").into());
+            return Err(i18n::t("invalid formula name"));
         }
         let dirs = bin_dirs();
         let brew = find_in(&dirs, "brew").ok_or_else(|| tr!("install {0} first", "Homebrew"))?;

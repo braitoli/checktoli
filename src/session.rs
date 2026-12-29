@@ -97,14 +97,14 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
     add(g, "speakers", t("Speakers"), t("Listen left, right and a frequency sweep: no buzzing."));
     add(g, "keyboard", t("Keyboard (every key)"), t("Press every key until all of them light up."));
     add(g, "trackpad", t("Trackpad"), t("Cover the whole grid, click and right-click."));
-    add(g, "forceclick", "Force click".into(), t("Press firmly on the test area. Models without Force Touch: choose \"Not on this Mac\"."));
+    add(g, "forceclick", t("Force click"), t("Press firmly on the test area. Models without Force Touch: choose \"Not on this Mac\"."));
     if c.builtin_display || unknown {
         add(g, "screen", t("Display (dead pixels, light bleed, uniformity)"), t("View each color full screen in a dark room."));
     } else {
         add(g, "screen", t("Video output (colors on an external display)"), t("Connect a display and view the colors."));
     }
     add(g, "mic", t("Microphone"), t("Record 3 seconds, then play it back."));
-    add(g, "camera", "Camera".into(), t("View the live picture."));
+    add(g, "camera", t("Camera"), t("View the live picture."));
     add(g, "touchid", "Touch ID".into(), t("Use an enrolled finger (the seller's, or enroll after erasing). A model with Touch ID that does not read it is faulty."));
 
     let mut absent: Vec<(&str, &str)> = Vec::new();

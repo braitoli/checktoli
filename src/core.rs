@@ -346,33 +346,33 @@ fn dep_status(out: &str) -> Status {
 /// Những gì đang cắm: trang so hai lần chụp để biết cổng vừa thử có nhận hay không.
 fn port_snapshot() -> Vec<Value> {
     let mut v = Vec::new();
-    // `kind` is what the port test matches on; the label is only for display.
-    let port = |kind: &str, label: String| json!({ "kind": kind, "label": label });
+    // Data only: the port test matches on `kind` and words the label itself.
+    let port = |kind: &str, args: Vec<String>| json!({ "kind": kind, "args": args });
     if let Some(list) = sys::plist_out("/usr/sbin/ioreg", &["-a", "-r", "-c", "IOUSBHostDevice", "-l"]).and_then(|p| p.into_array()) {
         for d in list.iter().filter_map(|d| d.as_dictionary()) {
             let loc = d.get("locationID").and_then(|x| x.as_unsigned_integer()).unwrap_or(0);
-            let name = d.get("USB Product Name").and_then(|x| x.as_string()).map_or_else(|| t("USB device"), String::from);
-            v.push(port("usb", tr!("USB (port {0}): {1}", format!("{:02x}", loc >> 24), name)));
+            let name = d.get("USB Product Name").and_then(|x| x.as_string()).unwrap_or_default();
+            v.push(port("usb", vec![format!("{:02x}", loc >> 24), name.to_string()]));
         }
     }
     for bus in sys::profiler("SPThunderboltDataType").unwrap_or_default() {
         let r = &bus["receptacle_1_tag"];
         if r["receptacle_status_key"].as_str().is_some_and(|s| s != "receptacle_no_devices_connected") {
-            v.push(port("thunderbolt", tr!("Thunderbolt port {0}", r["receptacle_id_key"].as_str().unwrap_or("?"))));
+            v.push(port("thunderbolt", vec![r["receptacle_id_key"].as_str().unwrap_or("?").into()]));
         }
     }
     for gpu in sys::profiler("SPDisplaysDataType").unwrap_or_default() {
         for d in gpu["spdisplays_ndrvs"].as_array().into_iter().flatten() {
             if d["spdisplays_connection_type"] != "spdisplays_internal" {
-                v.push(port("display", tr!("External display: {0}", d["_name"].as_str().unwrap_or("?"))));
+                v.push(port("display", vec![d["_name"].as_str().unwrap_or("?").into()]));
             }
         }
     }
     for dev in sys::profiler("SPAudioDataType").unwrap_or_default() {
         for d in dev["_items"].as_array().into_iter().flatten() {
             let builtin = d["coreaudio_device_transport"] == "coreaudio_device_type_builtin";
-            let (kind, what) = if builtin { ("audio", k!("Built-in audio: {0}")) } else { ("audio_external", k!("External audio: {0}")) };
-            v.push(port(kind, i18n::token(what, vec![d["_name"].as_str().unwrap_or("?").into()])));
+            let kind = if builtin { "audio" } else { "audio_external" };
+            v.push(port(kind, vec![d["_name"].as_str().unwrap_or("?").into()]));
         }
     }
     if let Some(out) = sys::stdout("/sbin/ifconfig", &[], 10) {
@@ -381,12 +381,12 @@ fn port_snapshot() -> Vec<Value> {
             if !l.starts_with('\t') {
                 name = l.split(':').next().unwrap_or("");
             } else if name.starts_with("en") && l.trim() == "status: active" {
-                v.push(port("network", tr!("Network connected: {0}", name)));
+                v.push(port("network", vec![name.to_string()]));
             }
         }
     }
     if sys::stdout("/usr/sbin/ioreg", &["-r", "-c", "AppleSmartBattery"], 10).is_some_and(|s| s.contains("\"ExternalConnected\" = Yes")) {
-        v.push(port("power", t("Power connected")));
+        v.push(port("power", Vec::new()));
     }
     v
 }

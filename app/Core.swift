@@ -1,8 +1,8 @@
 import Foundation
 
 struct Item: Decodable, Identifiable {
-    let id, group, title, status, label, value, note: String
-    let critical, manual: Bool
+    let id, group, title, status, label, value, note, hint: String
+    let critical, manual, byHand: Bool
 }
 
 struct Caps: Decodable {
@@ -51,6 +51,33 @@ struct ToolState: Decodable {
     let busy: Bool
 }
 
+struct Language: Decodable, Identifiable {
+    let code, name: String
+    var id: String { code }
+}
+
+struct LanguageState: Decodable {
+    let lang: String
+    let languages: [Language]
+}
+
+/// A plugged-in device; `kind` drives the port test, `args` fill the label.
+struct PortDevice: Decodable {
+    let kind: String
+    let args: [String]
+}
+
+/// Language-neutral text (see src/i18n.rs): the English source is the key, `{0}` the arguments.
+func K(_ key: String, _ args: Any...) -> String { token(key, args) }
+/// The same, translated into the current language.
+func L(_ key: String, _ args: Any...) -> String { Core.render(token(key, args)) }
+/// Translates tokens, leaving other text alone.
+func R(_ text: String) -> String { Core.render(text) }
+
+private func token(_ key: String, _ args: [Any]) -> String {
+    "\u{1}" + key + args.map { "\u{2}\($0)" }.joined() + "\u{3}"
+}
+
 struct Progress: Decodable {
     let step, log: String
     let busy: Bool
@@ -68,6 +95,24 @@ enum Core {
         guard let out = kt_call(path, json) else { return Data() }
         defer { kt_free(out) }
         return Data(String(cString: out).utf8)
+    }
+
+    private static let rendered = NSCache<NSString, NSString>()
+
+    static func render(_ text: String) -> String {
+        if !text.contains("\u{1}") { return text }
+        if let hit = rendered.object(forKey: text as NSString) { return hit as String }
+        let reply = (try? JSONSerialization.jsonObject(with: raw("render", ["text": text]))) as? [String: String]
+        let out = reply?["text"] ?? ""
+        rendered.setObject(out as NSString, forKey: text as NSString)
+        return out
+    }
+
+    /// The current language and the choices; `set` switches and remembers it.
+    static func language(set code: String = "") -> LanguageState? {
+        let state = try? JSONDecoder().decode(LanguageState.self, from: raw("lang", ["set": code]))
+        rendered.removeAllObjects()
+        return state
     }
 
     static func call<T: Decodable>(_ type: T.Type, _ path: String, _ body: [String: Any] = [:], then: @escaping (T) -> Void) {

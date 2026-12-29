@@ -1,14 +1,17 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = Model()
     var window: NSWindow!
+    private var languageWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let env = ProcessInfo.processInfo.environment
         if let a = env["KT_APPEARANCE"] { NSApp.appearance = NSAppearance(named: a == "dark" ? .darkAqua : .aqua) }
-        menu()
+        // Draws the menu now and again whenever the language changes.
+        languageWatch = model.$lang.sink { [weak self] _ in DispatchQueue.main.async { self?.menu() } }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 740),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -50,11 +53,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             top.submenu = sub
             main.addItem(top)
         }
-        add("Checktoli", [("Thoát Checktoli", #selector(NSApplication.terminate(_:)), "q")])
-        add("Sửa", [("Cắt", #selector(NSText.cut(_:)), "x"), ("Sao chép", #selector(NSText.copy(_:)), "c"),
-                    ("Dán", #selector(NSText.paste(_:)), "v"), ("Chọn tất cả", #selector(NSText.selectAll(_:)), "a")])
-        add("Cửa sổ", [("Thu nhỏ", #selector(NSWindow.miniaturize(_:)), "m"), ("Đóng", #selector(NSWindow.performClose(_:)), "w")])
+        add("Checktoli", [(L("Quit Checktoli"), #selector(NSApplication.terminate(_:)), "q")])
+        add(L("Edit"), [(L("Cut"), #selector(NSText.cut(_:)), "x"), (L("Copy"), #selector(NSText.copy(_:)), "c"),
+                        (L("Paste"), #selector(NSText.paste(_:)), "v"), (L("Select All"), #selector(NSText.selectAll(_:)), "a")])
+        add(L("Window"), [(L("Minimize"), #selector(NSWindow.miniaturize(_:)), "m"), (L("Close"), #selector(NSWindow.performClose(_:)), "w")])
+        add(L("Language"), model.languages.map { ($0.name, #selector(AppDelegate.pickLanguage(_:)), "") })
+        for (item, language) in zip(main.items.last?.submenu?.items ?? [], model.languages) {
+            item.target = self
+            item.representedObject = language.code
+            item.state = language.code == model.lang ? .on : .off
+        }
         NSApp.mainMenu = main
+    }
+
+    @objc func pickLanguage(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String { model.setLanguage(code) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }

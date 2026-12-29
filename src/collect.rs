@@ -601,7 +601,7 @@ fn ssd(v: &mut Vec<Item>, raw: &Raw) {
         if m.critical_warning != 0 || spare_bad { Fail } else { Pass },
         tr!("flags {0}, spare {1}% (threshold {2}%)", format!("0x{:02x}", m.critical_warning), m.spare, m.spare_threshold), ""));
     v.push(item(G, "media_errors", t("SSD data errors"), if m.media_errors > 0 { Fail } else { Pass },
-        m.media_errors.to_string(), "Media and data integrity errors."));
+        m.media_errors.to_string(), t("Media and data integrity errors.")));
     // Ngưỡng theo dung lượng: 100 TB cho mỗi 256 GB.
     let heavy = 100.0 * raw.disk_bytes.map_or(1.0, |b| nominal_gb(b) as f64 / 256.0).max(0.5);
     v.push(item(G, "tbw", t("Total data written"), if m.tb_written > heavy { Warn } else { Pass },
