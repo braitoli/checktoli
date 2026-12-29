@@ -17,6 +17,10 @@ English · [Tiếng Việt](README.vi.md)
 Checktoli is a native macOS app (SwiftUI on a Rust core). It identifies the Mac it runs on, checks it, and gives a plain verdict
 with a report you can keep. The inspection is read-only, needs no network and sends nothing anywhere.
 
+| Overview (simulated data) | 日本語 | Tool packs |
+|---|---|---|
+| <img src="docs/screenshots/overview.png" alt="Overview screen in English"> | <img src="docs/screenshots/overview-ja.png" alt="Overview screen in Japanese"> | <img src="docs/screenshots/tools.png" alt="Tool pack screen"> |
+
 ## Buying a used Mac
 
 Run it from a USB stick at the seller's place. The verdict is **OK TO BUY**, **NEGOTIATE**, **DO NOT BUY** or **NOT ENOUGH DATA TO DECIDE**.
@@ -84,7 +88,7 @@ On macOS 14 and earlier you can also right-click the app and choose **Open**.
 
 The step-by-step procedure (stress test, Apple Diagnostics, erasing, reading the result) is in [GUIDE.md](GUIDE.md).
 **Run the check before the seller erases the Mac**: erasing removes the error logs.
-Sample report (simulated data): [HTML](samples/sample-report.html) · [Markdown](samples/sample-report.md).
+Sample report (simulated data): [PDF](samples/sample-report.pdf) · [HTML](samples/sample-report.html) · [Markdown](samples/sample-report.md).
 
 ## Command line
 
