@@ -627,13 +627,13 @@ fn history(v: &mut Vec<Item>, raw: &Raw) {
     let young = raw.setup.as_ref().is_none_or(|(_, days)| *days < 14);
     let since = raw.setup.as_ref().map(|(d, n)| tr!("macOS was set up on {0} ({1} days ago)", d, n)).unwrap_or_else(|| t("macOS setup date unknown"));
     v.push(match &raw.panics {
-        None => item(G, "panics", "Kernel panic / GPU restart", NotChecked, t("this account cannot read system logs"),
+        None => item(G, "panics", t("Kernel panic / GPU restart"), NotChecked, t("this account cannot read system logs"),
             t("Run the app from an administrator account, or use the advanced check button.")),
-        Some(p) if !p.is_empty() => item(G, "panics", "Kernel panic / GPU restart", if p.len() >= 3 { Fail } else { Warn },
+        Some(p) if !p.is_empty() => item(G, "panics", t("Kernel panic / GPU restart"), if p.len() >= 3 { Fail } else { Warn },
             tr!("{0} files: {1}", p.len(), p.iter().take(5).cloned().collect::<Vec<_>>().join(", ")), since.clone()),
-        Some(_) if young => item(G, "panics", "Kernel panic / GPU restart", NotChecked, t("history too short"),
+        Some(_) if young => item(G, "panics", t("Kernel panic / GPU restart"), NotChecked, t("history too short"),
             tr!("{0}. Freshly erased, so an empty log proves nothing.", since)),
-        Some(_) => item(G, "panics", "Kernel panic / GPU restart", Pass, t("No panic files found"), tr!("{0}. macOS only keeps recent logs.", since)),
+        Some(_) => item(G, "panics", t("Kernel panic / GPU restart"), Pass, t("No panic files found"), tr!("{0}. macOS only keeps recent logs.", since)),
     });
     let note = &t("System crash reports are only counted for reference. Logs cannot prove hardware faults that do not cause a panic: rely on Apple Diagnostics and the stress test.");
     v.push(match raw.crashes {

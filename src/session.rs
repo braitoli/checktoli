@@ -157,6 +157,11 @@ const ALWAYS_FRESH: &[&str] = &[
     "secure_boot", "sip", "ssv", "kext", "dev_mdm", "gatekeeper", "boot_args", "condition", "ssd_temp",
 ];
 
+/// The leading date of an "erased on" value, if it has one.
+fn date_of(value: &str) -> Option<String> {
+    i18n::render(value, "en").split_whitespace().next().filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(String::from)
+}
+
 /// Ghép kết quả mới với lần trước: mục lần này chưa kiểm thì giữ kết quả cũ.
 pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     let mut out: Vec<Item> = new
@@ -165,8 +170,9 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
             // Erasing the Mac moves this date: keep the one seen by the earlier check.
             if n.id == "x_erase" {
                 if let Some(o) = old.iter().find(|o| o.id == n.id) {
-                    let before = if !o.prev.is_empty() { o.prev.clone() } else if o.value != n.value { o.value.clone() } else { String::new() };
-                    if !before.is_empty() {
+                    // Only the date counts: "(N days ago)" grows on every later check.
+                    let now = date_of(&n.value);
+                    if let Some(before) = [&o.prev, &o.value].into_iter().filter_map(|v| date_of(v)).find(|d| Some(d) != now.as_ref()) {
                         n.note = format!("{} {}", n.note, tr!("Previous check: {0}", before));
                         n.prev = before;
                     }
@@ -406,6 +412,9 @@ mod tests {
         assert!(crate::i18n::render(&m[0].note, "en").contains("Previous check: 05/07/2026"));
         let again = merge(vec![after("29/12/2026 (0 ngày trước)")], &m);
         assert!(crate::i18n::render(&again[0].note, "en").contains("Previous check: 05/07/2026"));
+        // The same date on a later day is not a change.
+        let same = merge(vec![after("28/12/2026 (1 ngày trước)")], &[item("g", "x_erase", "", Info, "28/12/2026 (0 ngày trước)", "a.")]);
+        assert_eq!((same[0].note.as_str(), same[0].prev.as_str()), ("b.", ""));
     }
 
     #[test]

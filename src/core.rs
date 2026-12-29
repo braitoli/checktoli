@@ -325,7 +325,7 @@ impl App {
             }
             s.mark("dep_server", dep, &first.chars().take(160).collect::<String>());
             if !panics.is_empty() {
-                s.put(item(format!("6. {}", t("Error history")), "panics", "Kernel panic / GPU restart", if panics.len() >= 3 { Fail } else { Warn },
+                s.put(item(format!("6. {}", t("Error history")), "panics", t("Kernel panic / GPU restart"), if panics.len() >= 3 { Fail } else { Warn },
                     tr!("{0} files: {1}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), t("Read with administrator rights.")));
             }
         });
