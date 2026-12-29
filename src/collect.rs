@@ -305,10 +305,10 @@ fn brand_new(v: &mut [Item], raw: &Raw) {
 /// Thị trường bán theo chữ đứng trước "/A" của Model Number (vd "MU9D3CH/A"). Mã lạ thì nói là không rõ.
 pub fn market(model_number: &str) -> Option<(&str, &'static str)> {
     const MARKETS: &[(&str, &str)] = &[
-        ("VN", "Việt Nam"), ("SA", "Đông Nam Á (kể cả hàng chính hãng tại Việt Nam)"), ("LL", "Mỹ"), ("CH", "Trung Quốc đại lục"),
+        ("VN", "Việt Nam"), ("SA", "Đông Nam Á (tham khảo)"), ("LL", "Mỹ"), ("CH", "Trung Quốc đại lục"),
         ("ZP", "Hồng Kông / Ma Cao"), ("ZA", "Singapore"), ("KH", "Hàn Quốc"), ("TA", "Đài Loan"), ("TH", "Thái Lan"),
         ("HN", "Ấn Độ"), ("PP", "Philippines"), ("ID", "Indonesia"), ("AB", "Trung Đông"), ("BZ", "Brazil"), ("ZD", "Châu Âu"),
-        ("ZE", "Châu Âu"), ("FN", "Pháp"), ("RU", "Nga"), ("TU", "Thổ Nhĩ Kỳ"), ("J", "Nhật Bản"), ("X", "Úc / New Zealand"),
+        ("ZE", "Châu Âu"), ("FN", "Pháp"), ("RU", "Nga"), ("TU", "Thổ Nhĩ Kỳ"), ("JA", "Nhật Bản"), ("J", "Nhật Bản"), ("X", "Úc / New Zealand"),
         ("B", "Anh"), ("D", "Đức"), ("F", "Pháp"), ("C", "Canada"), ("E", "Mexico"), ("T", "Ý"), ("Y", "Tây Ban Nha"),
     ];
     let part = model_number.split_once('/')?.0;
@@ -732,6 +732,7 @@ mod tests {
         assert_eq!(market("Z1234J/A").map(|m| m.0), Some("J"));
         assert_eq!(market("MU9D3QQ/A").map(|m| m.1), Some("không rõ thị trường"));
         assert_eq!(market("MU9D3"), None);
+        assert_eq!(market("MU9D3JA/A"), Some(("JA", "Nhật Bản")));
         assert_eq!(market("MGN63SA/A").map(|m| m.0), Some("SA"));
         assert_eq!(market("MNW83X/A").map(|m| m.1), Some("Úc / New Zealand"));
         assert_eq!(market("Z1JK0004XLL/A").map(|m| m.0), Some("LL"));

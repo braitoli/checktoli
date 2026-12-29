@@ -55,12 +55,13 @@ Nếu macOS vẫn chặn: **Cài đặt hệ thống > Quyền riêng tư & Bả
 Toàn bộ quy trình (tải nặng, Apple Diagnostics, xóa máy, đọc kết quả): [HUONG-DAN.html](HUONG-DAN.html), có sẵn trong DMG và zip.
 **Chạy app trước khi xóa máy**, vì xóa máy làm mất log lỗi. Báo cáo mẫu: [samples/bao-cao-mau.pdf](samples/bao-cao-mau.pdf) (dữ liệu giả lập), [bản HTML](samples/bao-cao-mau.html).
 
-## Giới hạn của v0.2.2
+## Giới hạn của v0.3.0
 
-- **Máy thật đã chạy: chỉ MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1** (bản arm64, và bản x86_64 qua Rosetta trên chính máy đó).
-- **Chưa chạy trên máy thật:** MacBook Air, Mac mini, iMac, Mac Studio, mọi Mac Intel (có hoặc không có chip T2), macOS 12–26. Các đời này mới kiểm bằng dữ liệu giả lập trong test.
+- **Máy thật đã chạy:** MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1 (bản v0.2.x); Mac mini M4 (Mac16,10), macOS 26.6.2 (bản v0.3.0: quét máy, bài tải 10 phút, cài gói công cụ).
+- **Chưa chạy trên máy thật:** MacBook Air, MacBook Neo, iMac, Mac Studio, Mac Pro, mọi Mac Intel (có hoặc không có chip T2), macOS 12–25. Các đời này mới kiểm bằng dữ liệu giả lập trong test.
+- Trình cài gói mới chạy thật trên Apple Silicon, máy đã có Command Line Tools; chưa thử trên máy vừa cài mới hoàn toàn hay Mac Intel.
 - Danh sách cổng là danh sách chung theo dòng máy: cổng máy không có thì chấm **Máy không có bộ phận này**.
-- Chưa kiểm: bài tải 10 phút, kiểm tra nâng cao bằng mật khẩu admin, cắm thiết bị thật vào cổng, và các bài màn hình, loa, micro, camera, trackpad, Touch ID bằng tay người.
+- Chưa kiểm: kiểm tra nâng cao bằng mật khẩu admin, cắm thiết bị thật vào cổng, và các bài màn hình, loa, micro, camera, trackpad, Touch ID bằng tay người.
 - Các cảnh báo "số liệu bị reset" chưa thử với xóa máy / DFU restore thật. Xem [docs/RESET-SO-LIEU.md](docs/RESET-SO-LIEU.md).
 - App ký ad-hoc, chưa công chứng.
 
