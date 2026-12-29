@@ -485,8 +485,8 @@ fn security(v: &mut Vec<Item>, raw: &Raw) {
     // Chỉ chấm theo giá trị biết rõ: chữ lạ là CHƯA KIỂM, không tự thành cảnh báo hay lỗi.
     let mut add = |id: &str, title: String, value: Option<&str>, keys: &[&str], bad: Status, note: String| {
         v.push(match value {
-            Some(x) if x.trim() == keys[0] => item(G, id, &title, Pass, x, ""),
-            Some(x) if keys.contains(&x.trim()) => item(G, id, &title, bad, x, &note),
+            Some(x) if x.trim() == keys[0] => item(G, id, &title, Pass, l10n::word(x), ""),
+            Some(x) if keys.contains(&x.trim()) => item(G, id, &title, bad, l10n::word(x), &note),
             Some(x) => item(G, id, &title, NotChecked, x, t("Unrecognized value from macOS: see System Information > Controller.")),
             None if no_chip && id != "sip" => item(G, id, &title, Na, t("this Mac has no T2 chip"), ""),
             None => item(G, id, &title, NotChecked, t("could not be read"), ""),
@@ -556,9 +556,9 @@ fn battery(v: &mut Vec<Item>, raw: &Raw) {
     }
     .crit());
     v.push(match b.condition.as_deref() {
-        Some(c @ ("Good" | "Normal")) => item(G, "condition", t("Battery condition"), Pass, c, ""),
-        Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", t("Battery condition"), Warn, c, t("The battery has degraded.")),
-        Some(c) if l10n::BATTERY.contains(&c) => item(G, "condition", t("Battery condition"), Fail, c, t("macOS recommends servicing the battery.")),
+        Some(c @ ("Good" | "Normal")) => item(G, "condition", t("Battery condition"), Pass, l10n::word(c), ""),
+        Some(c @ ("Fair" | "Replace Soon")) => item(G, "condition", t("Battery condition"), Warn, l10n::word(c), t("The battery has degraded.")),
+        Some(c) if l10n::BATTERY.contains(&c) => item(G, "condition", t("Battery condition"), Fail, l10n::word(c), t("macOS recommends servicing the battery.")),
         Some(c) => item(G, "condition", t("Battery condition"), NotChecked, c, t("Unrecognized value from macOS: see Settings > Battery > Battery Health.")),
         None => item(G, "condition", t("Battery condition"), NotChecked, t("could not be read"), ""),
     });
@@ -577,8 +577,8 @@ fn ssd(v: &mut Vec<Item>, raw: &Raw) {
     #[allow(non_snake_case)]
     let G = &format!("5. {}", t("SSD"));
     v.push(match raw.smart_status.as_deref() {
-        Some("Verified") => item(G, "smart_status", "SMART (macOS)", Pass, "Verified", ""),
-        Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, "Failing", t("The drive is about to fail.")),
+        Some("Verified") => item(G, "smart_status", "SMART (macOS)", Pass, l10n::word("Verified"), ""),
+        Some("Failing") => item(G, "smart_status", "SMART (macOS)", Fail, l10n::word("Failing"), t("The drive is about to fail.")),
         Some("Not Supported") => item(G, "smart_status", "SMART (macOS)", Na, t("this drive does not report SMART"), ""),
         other => item(G, "smart_status", "SMART (macOS)", NotChecked, other.map_or_else(|| t("could not be read"), str::to_string), ""),
     }

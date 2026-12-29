@@ -34,6 +34,33 @@ pub const ENABLED: &[&str] = &["Enabled", "Disabled"];
 pub const NO_YES: &[&str] = &["No", "Yes"];
 pub const BATTERY: &[&str] = &["Good", "Normal", "Fair", "Replace Soon", "Poor", "Check Battery", "Replace Now", "Service Battery", "Service Recommended"];
 
+/// A value macOS reports (normalized to English above), in the user's language. Anything else is shown as is.
+pub fn word(x: &str) -> String {
+    const WORDS: [&str; 20] = [
+        crate::k!("Full Security"),
+        crate::k!("Medium Security"),
+        crate::k!("Reduced Security"),
+        crate::k!("Permissive Security"),
+        crate::k!("No Security"),
+        crate::k!("Enabled"),
+        crate::k!("Disabled"),
+        crate::k!("No"),
+        crate::k!("Yes"),
+        crate::k!("Good"),
+        crate::k!("Normal"),
+        crate::k!("Fair"),
+        crate::k!("Replace Soon"),
+        crate::k!("Poor"),
+        crate::k!("Check Battery"),
+        crate::k!("Replace Now"),
+        crate::k!("Service Battery"),
+        crate::k!("Service Recommended"),
+        crate::k!("Verified"),
+        crate::k!("Failing"),
+    ];
+    WORDS.iter().find(|w| **w == x.trim()).map_or_else(|| x.to_string(), |w| crate::i18n::t(w))
+}
+
 pub fn ibridge(v: &mut Value) {
     apply_ibridge(v, &tables("SPiBridgeReporter"));
 }
