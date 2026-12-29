@@ -1,0 +1,100 @@
+//! `system_profiler` trả một số GIÁ TRỊ theo ngôn ngữ của máy ("Đã bật", "Bình thường").
+//! Đổi ngược về khóa tiếng Anh bằng chính bảng dịch của bộ báo cáo đó trên máy đang kiểm.
+use serde_json::Value;
+use std::path::Path;
+
+type Tables = Vec<plist::Dictionary>;
+
+/// Bảng dịch mọi ngôn ngữ: `Localizable.loctable` (macOS mới) hoặc `*.lproj/Localizable.strings`.
+fn tables(reporter: &str) -> Tables {
+    let dir = format!("/System/Library/SystemProfiler/{reporter}.spreporter/Contents/Resources");
+    let dict = |p: &Path| plist::Value::from_file(p).ok().and_then(|v| v.into_dictionary());
+    if let Some(all) = dict(&Path::new(&dir).join("Localizable.loctable")) {
+        return all.into_iter().filter_map(|(_, v)| v.into_dictionary()).collect();
+    }
+    std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| dict(&e.path().join("Localizable.strings"))).collect()
+}
+
+/// `keys` xếp từ nhẹ đến nặng: hai khóa dịch trùng nhau (vd "Fair" và "Poor") thì lấy khóa nhẹ hơn,
+/// không kết luận LỖI từ một chữ mơ hồ. Không nhận ra thì giữ nguyên để phần đánh giá ghi CHƯA KIỂM.
+fn key_of<'a>(value: &str, keys: &[&'a str], tables: &Tables) -> Option<&'a str> {
+    let value = value.trim();
+    keys.iter().find(|k| **k == value).or_else(|| keys.iter().find(|k| tables.iter().any(|t| t.get(k).and_then(|v| v.as_string()) == Some(value)))).copied()
+}
+
+fn fix(v: Option<&mut Value>, keys: &[&str], tables: &Tables) {
+    let Some(v) = v else { return };
+    if let Some(k) = v.as_str().and_then(|s| key_of(s, keys, tables)) {
+        *v = Value::from(k);
+    }
+}
+
+pub const SECURE_BOOT: &[&str] = &["Full Security", "Medium Security", "Reduced Security", "Permissive Security", "No Security"];
+pub const ENABLED: &[&str] = &["Enabled", "Disabled"];
+pub const NO_YES: &[&str] = &["No", "Yes"];
+pub const BATTERY: &[&str] = &["Good", "Normal", "Fair", "Replace Soon", "Poor", "Check Battery", "Replace Now", "Service Battery", "Service Recommended"];
+
+pub fn ibridge(v: &mut Value) {
+    apply_ibridge(v, &tables("SPiBridgeReporter"));
+}
+
+fn apply_ibridge(v: &mut Value, t: &Tables) {
+    fix(v.get_mut("ibridge_secure_boot"), SECURE_BOOT, t);
+    for k in ["ibridge_sb_sip", "ibridge_sb_ssv", "ibridge_sb_boot_args"] {
+        fix(v.get_mut(k), ENABLED, t);
+    }
+    for k in ["ibridge_sb_other_kext", "ibridge_sb_device_mdm"] {
+        fix(v.get_mut(k), NO_YES, t);
+    }
+}
+
+pub fn power(list: &mut [Value]) {
+    apply_power(list, &tables("SPPowerReporter"));
+}
+
+fn apply_power(list: &mut [Value], t: &Tables) {
+    for b in list.iter_mut() {
+        fix(b.get_mut("sppower_battery_health_info").and_then(|h| h.get_mut("sppower_battery_health")), BATTERY, t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn vi() -> Tables {
+        let d = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), plist::Value::String(v.to_string()))).collect();
+        vec![d(&[("Full Security", "Bảo mật đầy đủ"), ("Reduced Security", "Bảo mật hạ cấp"), ("Enabled", "Đã bật"), ("Disabled", "Đã tắt"), ("No", "Không"), ("Yes", "Có"),
+            ("Good", "Bình thường"), ("Fair", "Đề xuất bảo trì"), ("Poor", "Đề xuất bảo trì")])]
+    }
+
+    #[test]
+    fn vietnamese_values_become_keys() {
+        let mut v = json!({"ibridge_secure_boot": "Bảo mật đầy đủ", "ibridge_sb_sip": "Đã bật", "ibridge_sb_ssv": "Đã tắt",
+            "ibridge_sb_other_kext": "Không", "ibridge_sb_device_mdm": "Có", "ibridge_sb_boot_args": "lạ"});
+        apply_ibridge(&mut v, &vi());
+        assert_eq!(v, json!({"ibridge_secure_boot": "Full Security", "ibridge_sb_sip": "Enabled", "ibridge_sb_ssv": "Disabled",
+            "ibridge_sb_other_kext": "No", "ibridge_sb_device_mdm": "Yes", "ibridge_sb_boot_args": "lạ"}));
+        let cell = |x: &str| json!({"sppower_battery_health_info": {"sppower_battery_health": x}});
+        let mut p = vec![cell("Bình thường"), cell("Đề xuất bảo trì"), cell("Poor")];
+        apply_power(&mut p, &vi());
+        assert_eq!(p, vec![cell("Good"), cell("Fair"), cell("Poor")]);
+    }
+
+    /// Bảng dịch thật của máy đang chạy test: mọi ngôn ngữ đổi ngược được, và một chữ
+    /// mang nghĩa xấu không bao giờ bị hiểu thành "đạt" vì trùng chữ tốt của ngôn ngữ khác.
+    #[test]
+    fn real_tables_never_turn_bad_into_good() {
+        for (reporter, keys, good) in [("SPiBridgeReporter", SECURE_BOOT, 1), ("SPiBridgeReporter", ENABLED, 1),
+            ("SPiBridgeReporter", NO_YES, 1), ("SPPowerReporter", BATTERY, 2)] {
+            let t = tables(reporter);
+            for (i, key) in keys.iter().enumerate() {
+                for word in t.iter().filter_map(|table| table.get(key).and_then(|v| v.as_string())) {
+                    let got = key_of(word, keys, &t).unwrap();
+                    assert_eq!(keys[..good].contains(&got), i < good, "{reporter}: {key} = {word} -> {got}");
+                }
+            }
+        }
+    }
+}

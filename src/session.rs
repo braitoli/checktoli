@@ -17,6 +17,14 @@ pub struct Session {
     pub caps: Caps,
 }
 
+const FRONT_USBC: &[&str] = &["Mac16,10", "Mac16,11", "Mac13,1", "Mac14,13", "Mac16,9"];
+const IMAC_SILICON: [&str; 6] = ["iMac21,1", "iMac21,2", "Mac15,4", "Mac15,5", "Mac16,2", "Mac16,3"];
+const NO_USBA: &[&str] = &["Mac16,10", "Mac16,11", IMAC_SILICON[0], IMAC_SILICON[1], IMAC_SILICON[2], IMAC_SILICON[3], IMAC_SILICON[4], IMAC_SILICON[5]];
+const NO_SD: &[&str] = &[
+    "Macmini8,1", "Macmini9,1", "Mac14,3", "Mac14,12", "Mac16,10", "Mac16,11", "MacPro7,1", "Mac14,8",
+    IMAC_SILICON[0], IMAC_SILICON[1], IMAC_SILICON[2], IMAC_SILICON[3], IMAC_SILICON[4], IMAC_SILICON[5],
+];
+
 /// Mục cần người làm (hoặc bài tải nặng): luôn có mặt. Bộ phận đời máy không có thì
 /// là KHÔNG ÁP DỤNG; còn lại mặc định CHƯA KIỂM. Chưa nhận ra máy thì coi là có đủ.
 pub fn pending_items(c: &Caps) -> Vec<Item> {
@@ -51,6 +59,12 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
     let family = c.family.as_str();
     let mut ports: Vec<(String, String)> = (1..=c.tb_ports.max(2)).map(|n| (format!("port_tb{n}"), format!("Cổng USB-C / Thunderbolt {n}"))).collect();
     let mut extra = |id: &str, title: &str| ports.push((id.into(), title.into()));
+    let model = c.model_id.as_str();
+    // Hai cổng USB-C mặt trước không phải Thunderbolt nên không nằm trong số cổng đếm được.
+    if FRONT_USBC.contains(&model) {
+        extra("port_usbc_front1", "Cổng USB-C mặt trước 1");
+        extra("port_usbc_front2", "Cổng USB-C mặt trước 2");
+    }
     let desktop = !laptop;
     // Đời máy khác nhau: cổng nào máy không có thì người kiểm bấm "Không có cổng này".
     if desktop || family == "MacBook Pro" || !c.apple_silicon {
@@ -96,6 +110,14 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
         if !c.fans {
             absent.push(("fan", "đời máy này không có quạt"));
         }
+        for (id, models) in [("port_usba", NO_USBA), ("port_sd", NO_SD)] {
+            if models.contains(&c.model_id.as_str()) {
+                absent.push((id, "đời máy này không có cổng này"));
+            }
+        }
+        if c.family == "iMac" {
+            absent.push(("port_hdmi", "iMac không có cổng HDMI"));
+        }
         if !c.laptop {
             for id in ["keyboard", "trackpad", "forceclick"] {
                 absent.push((id, "máy để bàn, không gắn liền"));
@@ -108,7 +130,10 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
             absent.push(("camera", "máy không có camera trong"));
         }
         // Không cảm biến nhận được và máy không có chip bảo mật thì không thể có Touch ID.
-        if !c.touch_id && (!c.laptop || (!c.apple_silicon && !c.t2 && !c.t1)) {
+        if !c.laptop {
+            // macOS báo "có Touch ID" cả trên Mac để bàn không gắn bàn phím nào có cảm biến.
+            absent.push(("touchid", "máy để bàn, Touch ID chỉ có trên bàn phím rời"));
+        } else if !c.touch_id && !c.apple_silicon && !c.t2 && !c.t1 {
             absent.push(("touchid", "máy không có Touch ID"));
         }
     }
@@ -125,7 +150,10 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
 const BY_HAND_NA: &str = "người kiểm xác nhận máy không có";
 
 /// Mục phụ thuộc trạng thái hiện tại: không bao giờ lấy lại từ lần chạy trước.
-const ALWAYS_FRESH: &[&str] = &["activation_lock", "mdm", "hosts", "model", "chip", "ram", "ssd_size", "serial"];
+const ALWAYS_FRESH: &[&str] = &[
+    "activation_lock", "mdm", "hosts", "mdm_block", "third_party", "model", "chip", "ram", "ssd_size", "serial",
+    "secure_boot", "sip", "ssv", "kext", "dev_mdm", "gatekeeper", "boot_args", "condition", "ssd_temp",
+];
 
 /// Ghép kết quả mới với lần trước: mục lần này chưa kiểm thì giữ kết quả cũ.
 pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
@@ -345,6 +373,32 @@ mod tests {
             assert!(bad.is_empty(), "{name}: {bad:?}");
             assert_eq!(verdict(&s.items).0, Verdict::Incomplete, "{name}");
         }
+    }
+
+    #[test]
+    fn mac_mini_m4_has_no_phantom_hardware() {
+        // macOS báo có Touch ID trên Mac mini dù máy không có cảm biến.
+        let mut c = crate::fixtures::raw("mini").unwrap().caps;
+        c.touch_id = true;
+        let v = pending_items(&c);
+        for id in ["touchid", "keyboard", "trackpad", "camera", "mic", "port_usba", "port_sd"] {
+            assert_eq!(status(&v, id), Status::Na, "{id}");
+        }
+        for id in ["port_hdmi", "port_eth", "port_usbc_front1", "port_usbc_front2", "port_jack"] {
+            assert_eq!(status(&v, id), NotChecked, "{id}");
+        }
+        let studio = pending_items(&crate::fixtures::raw("studio").unwrap().caps);
+        for id in ["port_usba", "port_sd", "port_hdmi"] {
+            assert_eq!(status(&studio, id), NotChecked, "{id}");
+        }
+    }
+
+    /// Báo cáo của bản 0.2.2 trên máy tiếng Việt không được kéo kết quả sai sang lần quét mới.
+    #[test]
+    fn old_false_failures_are_not_carried_over() {
+        let old = vec![item("g", "dev_mdm", "", Status::Fail, "Không", ""), item("g", "condition", "", Status::Fail, "Bình thường", "")];
+        let new = vec![item("g", "dev_mdm", "", NotChecked, "", ""), item("g", "condition", "", NotChecked, "", "")];
+        assert!(merge(new, &old).iter().all(|i| i.status == NotChecked));
     }
 
     #[test]
