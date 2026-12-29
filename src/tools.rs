@@ -149,7 +149,8 @@ fn executable(app: &Path, declared: &str) -> PathBuf {
 /// tệp bị sửa hay bị mất thì có.
 fn seal_intact(app: &Path) -> bool {
     Command::new("/usr/bin/codesign").args(["--verify", "--verbose=2"]).arg(app).output()
-        .is_ok_and(|o| o.status.success() || only_added(&String::from_utf8_lossy(&o.stderr)))
+        // Câu kết luận ra stderr, còn các dòng "file added/modified/missing" ra stdout.
+        .is_ok_and(|o| o.status.success() || only_added(&[o.stderr, o.stdout].map(|b| String::from_utf8_lossy(&b).into_owned()).join("\n")))
 }
 
 fn only_added(report: &str) -> bool {
@@ -769,6 +770,26 @@ mod tests {
         assert!(!only_added(&format!("{head}file missing: /A.app/b\n")));
         assert!(!only_added("/A.app: code object is not signed at all\n"));
         assert!(!only_added(head));
+    }
+
+    /// Chạy `codesign` thật trên một bundle ký ad-hoc: đầu ra của nó chia giữa stdout và stderr.
+    #[test]
+    fn real_codesign_seal_tolerates_added_but_not_changed_files() {
+        let app = std::env::temp_dir().join(format!("kt-seal-{}/S.app", std::process::id()));
+        let res = app.join("Contents/Resources");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::create_dir_all(&res).unwrap();
+        fs::copy("/usr/bin/true", app.join("Contents/MacOS/S")).unwrap();
+        fs::write(res.join("data"), "a").unwrap();
+        assert!(ran_ok("/usr/bin/codesign", &["--force", "--sign", "-"], &app));
+        assert!(seal_intact(&app));
+        fs::write(res.join("model.dat"), "x").unwrap();
+        assert!(seal_intact(&app));
+        fs::write(res.join("data"), "b").unwrap();
+        assert!(!seal_intact(&app));
+        fs::remove_file(res.join("data")).unwrap();
+        assert!(!seal_intact(&app));
+        fs::remove_dir_all(app.parent().unwrap()).unwrap();
     }
 
     #[test]
