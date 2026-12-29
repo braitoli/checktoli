@@ -58,6 +58,24 @@ fn apply_power(list: &mut [Value], t: &Tables) {
     }
 }
 
+/// "04/12/2026 (25 ngày trước)" -> "2026-12-04": only the date survives, without the Vietnamese words.
+fn iso_date(s: &str) -> String {
+    let date = s.split_whitespace().next().unwrap_or_default();
+    match date.split('/').collect::<Vec<_>>()[..] {
+        [d, m, y] => format!("{y}-{m}-{d}"),
+        _ => date.to_string(),
+    }
+}
+
+/// Hand-test results v0.3 stored as fixed sentences. Results with numbers or device names stay as recorded.
+const HAND_RESULTS: [(&str, &str); 5] = [
+    ("Đã xem đủ 6 màu", crate::k!("Viewed all 6 colors")),
+    ("Thoát giữa chừng", crate::k!("Exited early")),
+    ("Đã ghi và phát lại", crate::k!("Recorded and played back")),
+    ("Touch ID nhận vân tay", crate::k!("Touch ID read the fingerprint")),
+    ("Không nhận hoặc đã hủy", crate::k!("Not recognized, or cancelled")),
+];
+
 /// Reads a state saved by v0.3 and older, which stored finished Vietnamese sentences.
 pub fn legacy_items(items: &mut [crate::model::Item]) {
     const EARLIER_RUN: &str = "(lần chạy trước) ";
@@ -70,10 +88,14 @@ pub fn legacy_items(items: &mut [crate::model::Item]) {
             (i.old, i.note) = (true, rest.to_string());
         }
         if i.id == "x_erase" {
-            i.prev = i.note.split(PREVIOUS).nth(1).unwrap_or_default().to_string();
+            i.prev = iso_date(i.note.split(PREVIOUS).nth(1).unwrap_or_default());
+            i.value = iso_date(&i.value);
         }
         if i.value == BY_HAND {
             i.value = crate::i18n::t(crate::session::BY_HAND_NA);
+        }
+        if let Some((_, key)) = HAND_RESULTS.iter().find(|(old, _)| *old == i.value) {
+            i.value = crate::i18n::t(key);
         }
         if !MEASURED.contains(&i.id.as_str()) {
             i.note = String::new();

@@ -545,6 +545,8 @@ mod tests {
         assert_eq!(i18n::render(&screen.title, "en"), "Video output (colors on an external display)");
         assert_eq!(i18n::render(&Session::note_of(screen), "en"), "(previous run) Connect a display and view the colors.");
         assert_eq!(find("port_hdmi").value, t(BY_HAND_NA));
+        assert_eq!(i18n::render(&screen.value, "en"), "Viewed all 6 colors");
+        assert!(i18n::render(&find("x_erase").note, "en").contains("Previous check: 2026-01-01"));
         s.save(&dir).unwrap();
         assert!(dir.join("MacMini-SAMPLE-MINI.state.json").is_file() && dir.join("MacMini-SAMPLE-MINI.md").is_file());
         std::fs::remove_dir_all(dir).unwrap();
