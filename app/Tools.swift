@@ -42,7 +42,7 @@ struct ToolsView: View {
                 Text(summary).foregroundColor(.secondary)
                 if s.appStore != "yes" && tools.contains(where: { $0.appStore && $0.state != "installed" }) {
                     Label(s.appStore == "no" ? "Cần đăng nhập Apple ID trong App Store để cài các mục App Store. Các mục khác cài được ngay."
-                          : "Không xác định được đã đăng nhập App Store chưa.", systemImage: "person.crop.circle.badge.exclamationmark")
+                          : "macOS không cho app xem bạn đã đăng nhập App Store chưa. Với mục App Store: đăng nhập Apple ID trong App Store trước.", systemImage: "person.crop.circle.badge.exclamationmark")
                         .foregroundColor(.orange)
                 }
                 Text("Nhật ký cài đặt: ~/Library/Logs/KiemTraMac/install.log").font(.caption).foregroundColor(.secondary).textSelection(.enabled)

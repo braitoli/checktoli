@@ -15,7 +15,7 @@ chỉ dùng cho **máy của mình**, không dùng trên máy người bán. Gó
 
 - Mỗi công cụ được kiểm trước: app đúng chữ ký nhà phát hành và còn nguyên vẹn, lệnh `--version` chạy được. Đang lành thì bỏ qua, không cài lại.
 - **Cài toàn bộ gói** tải thẳng từ nhà phát hành (không cần Homebrew, Xcode hay Apple ID), kiểm chữ ký và Gatekeeper rồi mới chép vào `/Applications`.
-- **PDFgear** chỉ có trên App Store: đăng nhập Apple ID rồi bấm **Mở App Store**.
+- **PDFgear** chỉ có trên App Store: đăng nhập Apple ID rồi bấm **Mở App Store**. macOS thường không cho app đọc trạng thái đăng nhập (cần Full Disk Access), khi đó app chỉ nhắc.
 - **Shear** (mã nguồn mở, thay Command X; cần macOS 14): mở một lần rồi cấp quyền Accessibility và Input Monitoring.
 - Nhật ký: `~/Library/Logs/KiemTraMac/install.log`.
 
@@ -80,4 +80,4 @@ Biến môi trường chỉ để kiểm thử: `KT_FIXTURE=air|mini|studio|imac
 `KT_AUTOSTART=1`, `KT_SECTION`, `KT_TEST`, `KT_REDACT=1` (che serial), `KT_BACKGROUND=1`, `KT_AUTOSAVE=1`.
 
 Thay đổi sau bản đầu đi qua pull request. CI (runner macOS) chạy test, clippy, `scripts/build.sh` và lưu bản đóng gói thành artifact `KiemTraMac`.
-Biến môi trường kiểm thử màn gói công cụ: `KT_SCREEN=tools`, `KT_AUTOINSTALL=1`.
+Biến môi trường kiểm thử màn gói công cụ: `KT_SCREEN=tools`, `KT_AUTOINSTALL=1`; `KT_SNAPSHOT=/đường/dẫn.png` (app tự chụp cửa sổ, `KT_HEIGHT` đổi chiều cao).

@@ -127,13 +127,18 @@ fn ran_ok(cmd: &str, args: &[&str], path: &Path) -> bool {
     Command::new(cmd).args(args).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
+/// Thiếu `CFBundleExecutable` (Muse) thì macOS lấy tên bundle làm tên file chạy.
+fn executable(app: &Path, declared: &str) -> PathBuf {
+    let name = if declared.is_empty() { app.file_stem().unwrap_or_default() } else { declared.as_ref() };
+    app.join("Contents/MacOS").join(name)
+}
+
 fn check_app(app: &Path, team: Option<&str>) -> Check {
     let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok().and_then(|v| v.into_dictionary());
     let get = |k: &str| info.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let version = get("CFBundleShortVersionString");
     let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why };
-    let exe = get("CFBundleExecutable");
-    if exe.is_empty() || !app.join("Contents/MacOS").join(&exe).is_file() {
+    if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
         return broken("thiếu file chạy trong app".into());
     }
     if !ran_ok("/usr/bin/codesign", &["--verify"], app) {
@@ -203,7 +208,7 @@ fn fits_this_mac(app: &Path, os_major: u32) -> Result<(), String> {
         }
     }
     if cfg!(target_arch = "x86_64") {
-        let exe = app.join("Contents/MacOS").join(get("CFBundleExecutable")).display().to_string();
+        let exe = executable(app, &get("CFBundleExecutable")).display().to_string();
         let archs = sys::stdout("/usr/bin/lipo", &["-archs", &exe], 30).unwrap_or_default();
         if !archs.is_empty() && !archs.contains("x86_64") {
             return Err("app này chỉ có bản cho Apple Silicon, không chạy được trên Mac Intel".into());
@@ -351,8 +356,11 @@ impl Installer {
             return Err(format!("file tải về không chứa {app}"));
         }
         let dir = PathBuf::from("/Applications");
-        let staged = dir.join(format!(".kiemtramac-{}-{app}", std::process::id()));
-        let _ = fs::remove_dir_all(&staged);
+        // Chép vào thư mục ẩn nhưng giữ nguyên tên app: đổi tên bundle làm `codesign` báo Muse "not signed at all".
+        let staging = dir.join(format!(".kiemtramac-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).map_err(|e| format!("không ghi được vào /Applications: {e}"))?;
+        let staged = staging.join(app);
         let mut c = Command::new("/usr/bin/ditto");
         c.arg(source).arg(&staged);
         let done = self.exec(&t.id, "Đang chép vào Applications", c, work, 900, None).and_then(|()| {
@@ -377,9 +385,7 @@ impl Installer {
             }
             fs::rename(&staged, &dest).map_err(|e| format!("không ghi được vào /Applications: {e}"))
         });
-        if done.is_err() {
-            let _ = fs::remove_dir_all(&staged);
-        }
+        let _ = fs::remove_dir_all(&staging);
         done
     }
 
@@ -438,7 +444,7 @@ impl Installer {
                     "no" => "Cần đăng nhập Apple ID trong App Store, rồi bấm nút App Store ở dòng này.".to_string(),
                     state => {
                         let opened = open_app_store(id);
-                        let hint = if state == "unknown" { " Không xác định được đã đăng nhập App Store chưa." } else { "" };
+                        let hint = if state == "unknown" { " Nếu chưa đăng nhập Apple ID thì đăng nhập trong App Store trước." } else { "" };
                         if opened { format!("Đã mở App Store: bấm Nhận/Mua rồi bấm Kiểm lại.{hint}") } else { format!("Không mở được App Store.{hint}") }
                     }
                 };
@@ -510,6 +516,13 @@ mod tests {
         assert_eq!(cask_source(&j, false, 26).unwrap(), ("https://a/arm.dmg".into(), Some("abc".into())));
         assert_eq!(cask_source(&j, true, 26).unwrap(), ("https://a/intel.dmg".into(), None));
         assert!(cask_source(&j, false, 13).is_err());
+    }
+
+    #[test]
+    fn executable_defaults_to_the_bundle_name() {
+        let app = Path::new("/Applications/Muse.app");
+        assert_eq!(executable(app, ""), app.join("Contents/MacOS/Muse"));
+        assert_eq!(executable(app, "x"), app.join("Contents/MacOS/x"));
     }
 
     #[test]
