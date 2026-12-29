@@ -3,7 +3,24 @@
 App native (SwiftUI) kiểm tra **Mac cũ** ngay tại chỗ người bán. Tự nhận dạng máy đang chạy (Apple Silicon mọi đời M và Mac Intel),
 rồi kiểm khóa iCloud/MDM, pin, ổ lưu trữ, lỗi hệ thống, số liệu có bị reset, tải nặng, cổng, bàn phím/màn hình/loa/micro/camera;
 xuất báo cáo PDF tiếng Việt kèm kết luận mua / thương lượng / không mua.
-Chỉ đọc, chạy từ USB hoặc DMG, không cài đặt, không gửi gì lên mạng. Cần macOS 12 trở lên (bản universal: Apple Silicon và Intel).
+Phần kiểm tra chỉ đọc, chạy từ USB hoặc DMG, không cài đặt, không gửi gì lên mạng. Cần macOS 12 trở lên (bản universal: Apple Silicon và Intel).
+
+Có thêm chế độ **Nghiệm thu máy mới mua** (ô chọn ở màn hình đầu: giờ chạy, dữ liệu đã ghi, chu kỳ pin cao thì cảnh báo; kết luận
+NHẬN MÁY / HỎI LẠI NƠI BÁN / KHÔNG NHẬN MÁY), giải mã thị trường bán từ Model Number (VN/A, SA/A, LL/A, CH/A, J/A...) và nút mở checkcoverage.apple.com.
+
+## Cài đặt gói công cụ
+
+Nút **Cài đặt gói công cụ** ở màn hình đầu (hoặc mục **Gói công cụ** ở thanh bên). Đây là phần duy nhất cần mạng và ghi lên máy,
+chỉ dùng cho **máy của mình**, không dùng trên máy người bán. Gói **Marketing + AI Agent** (17 công cụ):
+
+- Mỗi công cụ được kiểm trước: app đúng chữ ký nhà phát hành và còn nguyên vẹn, lệnh `--version` chạy được. Đang lành thì bỏ qua, không cài lại.
+- **Cài toàn bộ gói** tải thẳng từ nhà phát hành (không cần Homebrew, Xcode hay Apple ID), kiểm chữ ký và Gatekeeper rồi mới chép vào `/Applications`.
+- **PDFgear** chỉ có trên App Store: đăng nhập Apple ID rồi bấm **Mở App Store**.
+- **Shear** (mã nguồn mở, thay Command X; cần macOS 14): mở một lần rồi cấp quyền Accessibility và Input Monitoring.
+- Nhật ký: `~/Library/Logs/KiemTraMac/install.log`.
+
+Thêm gói mới: tạo `packs/<tên>.json` cùng cấu trúc với [packs/marketing-ai.json](packs/marketing-ai.json) (ví dụ `tester.json`, `dev.json`); app tự nhận, `cargo test` kiểm file hợp lệ.
+App tải về bắt buộc ghi `team` (TeamIdentifier chữ ký Apple). Kiểu cài: `cask` (danh mục Homebrew), `url` (DMG/ZIP), `sparkle` (appcast của hãng), `script` (bộ cài dòng lệnh chính thức), `appstore`.
 
 ## Tải về (làm trên máy của mình)
 
@@ -62,4 +79,5 @@ swift scripts/icon.swift && iconutil -c icns assets/AppIcon.iconset -o assets/Ap
 Biến môi trường chỉ để kiểm thử: `KT_FIXTURE=air|mini|studio|imac|t2|intel|hdd|unknown` (dữ liệu giả lập), `KT_APPEARANCE=light|dark`,
 `KT_AUTOSTART=1`, `KT_SECTION`, `KT_TEST`, `KT_REDACT=1` (che serial), `KT_BACKGROUND=1`, `KT_AUTOSAVE=1`.
 
-Thay đổi sau bản đầu đi qua pull request. Bản phát hành được build tại máy (chưa có runner macOS cho repo này).
+Thay đổi sau bản đầu đi qua pull request. CI (runner macOS) chạy test, clippy, `scripts/build.sh` và lưu bản đóng gói thành artifact `KiemTraMac`.
+Biến môi trường kiểm thử màn gói công cụ: `KT_SCREEN=tools`, `KT_AUTOINSTALL=1`.

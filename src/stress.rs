@@ -207,7 +207,12 @@ pub fn cpu_gpu(job: &Arc<Job>, minutes: f64, caps: &Caps) -> Vec<Item> {
             let rest = fan_idle.map_or("?".into(), |f| format!("{f:.0}"));
             let val = format!("lúc đầu {rest} → cao nhất {f:.0} vòng/phút");
             if f < 500.0 {
-                item(G, "fan", "Quạt", Fail, val, "Quạt không quay khi máy tải nặng.")
+                // Apple Silicon để quạt đứng yên khi chưa nóng: chỉ lỗi khi đã chạy đủ lâu mà máy nóng thật.
+                if !short && (tmax.is_some_and(|t| t >= 85.0) || state_max >= 2) {
+                    item(G, "fan", "Quạt", Fail, val, "Quạt không quay dù máy đã nóng khi tải nặng.")
+                } else {
+                    item(G, "fan", "Quạt", NotChecked, val, "Quạt chưa cần quay vì máy chưa nóng. Chạy bài tải lâu hơn (10 phút) rồi nghe tiếng quạt.")
+                }
             } else {
                 item(G, "fan", "Quạt", Pass, val, "Đặt tai nghe tiếng quạt: rè, cạ hoặc lạch cạch là phải trừ giá.")
             }

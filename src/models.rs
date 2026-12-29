@@ -95,7 +95,7 @@ pub fn caps(d: &Detected) -> Caps {
     let t1 = !apple_silicon && bridge.contains("T1");
     let laptop = family.starts_with("MacBook");
     let imac = family.starts_with("iMac");
-    let fans = !family.is_empty() && !(family == "MacBook" || (family == "MacBook Air" && apple_silicon));
+    let fans = !family.is_empty() && !(family == "MacBook" || family == "MacBook Neo" || (family == "MacBook Air" && apple_silicon));
     Caps {
         touchbar: TOUCH_BAR.contains(&model_id.as_str()),
         // Ưu tiên năm trong tên máy tự khai; bảng dựng sẵn chỉ dự phòng.

@@ -45,6 +45,7 @@ struct ToolsView: View {
                           : "Không xác định được đã đăng nhập App Store chưa.", systemImage: "person.crop.circle.badge.exclamationmark")
                         .foregroundColor(.orange)
                 }
+                Text("Nhật ký cài đặt: ~/Library/Logs/KiemTraMac/install.log").font(.caption).foregroundColor(.secondary).textSelection(.enabled)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(tools) { t in
@@ -87,6 +88,7 @@ struct ToolsView: View {
                 Text(t.name + (t.appStore ? " · App Store" : "")).fontWeight(.medium)
                 Text(installed ? "Đã cài \(t.version)" : t.state == "broken" ? "Cài lỗi: \(t.detail)" : "Chưa cài")
                     .font(.callout).foregroundColor(.secondary)
+                if installed, t.message == nil, let n = t.note { Text(n).font(.callout).foregroundColor(.secondary) }
                 if let m = t.message { Text(m).font(.callout).foregroundColor(failed ? .red : .secondary).textSelection(.enabled) }
             }
             .fixedSize(horizontal: false, vertical: true)

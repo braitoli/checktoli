@@ -302,23 +302,24 @@ fn brand_new(v: &mut [Item], raw: &Raw) {
     }
 }
 
-/// Thị trường bán theo hai chữ cuối của Model Number (vd "MU9D3CH/A"). Mã lạ thì nói là không rõ.
+/// Thị trường bán theo chữ đứng trước "/A" của Model Number (vd "MU9D3CH/A"). Mã lạ thì nói là không rõ.
 pub fn market(model_number: &str) -> Option<(&str, &'static str)> {
-    let code = model_number.split_once('/')?.0.get(5..)?;
-    let name = match code {
-        "VN" => "Việt Nam",
-        "LL" => "Mỹ",
-        "CH" => "Trung Quốc đại lục",
-        "ZP" => "Hồng Kông / Ma Cao",
-        "ZA" => "Singapore",
-        "J" => "Nhật Bản",
-        "KH" => "Hàn Quốc",
-        "TA" => "Đài Loan",
-        "TH" => "Thái Lan",
-        "X" => "Úc / New Zealand",
-        _ => "không rõ thị trường",
+    const MARKETS: &[(&str, &str)] = &[
+        ("VN", "Việt Nam"), ("SA", "Đông Nam Á (kể cả hàng chính hãng tại Việt Nam)"), ("LL", "Mỹ"), ("CH", "Trung Quốc đại lục"),
+        ("ZP", "Hồng Kông / Ma Cao"), ("ZA", "Singapore"), ("KH", "Hàn Quốc"), ("TA", "Đài Loan"), ("TH", "Thái Lan"),
+        ("HN", "Ấn Độ"), ("PP", "Philippines"), ("ID", "Indonesia"), ("AB", "Trung Đông"), ("BZ", "Brazil"), ("ZD", "Châu Âu"),
+        ("ZE", "Châu Âu"), ("FN", "Pháp"), ("RU", "Nga"), ("TU", "Thổ Nhĩ Kỳ"), ("J", "Nhật Bản"), ("X", "Úc / New Zealand"),
+        ("B", "Anh"), ("D", "Đức"), ("F", "Pháp"), ("C", "Canada"), ("E", "Mexico"), ("T", "Ý"), ("Y", "Tây Ban Nha"),
+    ];
+    let part = model_number.split_once('/')?.0;
+    let end = |n: usize| part.len().checked_sub(n).and_then(|i| part.get(i..));
+    // Mã bán lẻ chuẩn dài 5 ký tự rồi tới mã nước. Mã đặt cấu hình riêng (Z...) dài khác: dò đuôi đã biết.
+    let code = if part.starts_with('Z') && part.len() > 7 {
+        MARKETS.iter().find_map(|(c, _)| end(c.len()).filter(|e| e == c))?
+    } else {
+        part.get(5..).filter(|c| !c.is_empty())?
     };
-    Some((code, name))
+    Some((code, MARKETS.iter().find(|(c, _)| *c == code).map_or("không rõ thị trường", |m| m.1)))
 }
 
 fn first_number(s: &str) -> Option<u64> {
@@ -731,6 +732,9 @@ mod tests {
         assert_eq!(market("Z1234J/A").map(|m| m.0), Some("J"));
         assert_eq!(market("MU9D3QQ/A").map(|m| m.1), Some("không rõ thị trường"));
         assert_eq!(market("MU9D3"), None);
+        assert_eq!(market("MGN63SA/A").map(|m| m.0), Some("SA"));
+        assert_eq!(market("MNW83X/A").map(|m| m.1), Some("Úc / New Zealand"));
+        assert_eq!(market("Z1JK0004XLL/A").map(|m| m.0), Some("LL"));
     }
 
     #[test]

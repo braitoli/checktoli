@@ -19,6 +19,7 @@ struct Report: Decodable {
     var items: [Item]?
     var verdict: String?
     var verdictKey: String?
+    var newMac: Bool?
     var reasons: [String]?
     var busy: Bool?
     var log: String?
@@ -39,7 +40,7 @@ struct PackRef: Decodable, Identifiable {
 struct ToolItem: Decodable, Identifiable {
     let id, name, state, version, detail: String
     let appStore: Bool
-    let phase, message: String?
+    let phase, message, note: String?
 }
 
 struct ToolState: Decodable {

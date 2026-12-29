@@ -76,7 +76,7 @@ struct StartView: View {
         ScrollView {
             VStack(spacing: 18) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 76, height: 76)
-                Text("Kiểm tra Mac cũ").font(.largeTitle.bold())
+                Text("Kiểm tra Mac").font(.largeTitle.bold())
                 Text("Phần kiểm tra chỉ đọc, không cần mạng, không gửi dữ liệu đi đâu.").foregroundColor(.secondary)
                 Card {
                     if let d = model.detected {
@@ -367,7 +367,7 @@ struct GroupView: View {
                 }
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(10)
-                Text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận MUA ĐƯỢC.").font(.caption).foregroundColor(.secondary)
+                Text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận \(model.report.newMac == true ? "NHẬN MÁY" : "MUA ĐƯỢC").").font(.caption).foregroundColor(.secondary)
             }
             .padding(20)
         }

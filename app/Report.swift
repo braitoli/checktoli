@@ -36,7 +36,7 @@ enum ReportPDF {
             ctx.scaleBy(x: 1, y: -1)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            text("Kiểm tra Mac cũ · serial \(serial) · trang \(number)", 8, .regular, .gray).draw(at: CGPoint(x: margin, y: page.height - 26))
+            text("\(r.newMac == true ? "Nghiệm thu Mac mới" : "Kiểm tra Mac cũ") · serial \(serial) · trang \(number)", 8, .regular, .gray).draw(at: CGPoint(x: margin, y: page.height - 26))
             y = margin
         }
         func end() {
@@ -58,7 +58,7 @@ enum ReportPDF {
         }
 
         begin()
-        line(text("Báo cáo kiểm tra Mac cũ", 20, .bold))
+        line(text(r.newMac == true ? "Biên bản nghiệm thu Mac mới" : "Báo cáo kiểm tra Mac cũ", 20, .bold))
         line(text(r.machine ?? "", 10))
         line(text("Serial: \(serial) · Kiểm lúc \(r.checkedAt ?? "")", 10), gap: 12)
         let status = verdictStatus(r.verdictKey)
@@ -91,7 +91,7 @@ enum ReportPDF {
             y += 4
         }
         y += 8
-        line(text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận MUA ĐƯỢC. \"Chưa kiểm\" không có nghĩa là đạt. Phần mềm không phát hiện được: linh kiện thay đã được Apple hiệu chỉnh, hư hỏng do nước chưa gây lỗi, máy gian lận chưa bị khóa, lỗi chỉ xuất hiện sau nhiều giờ.", 8, .regular, .darkGray))
+        line(text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận \(r.newMac == true ? "NHẬN MÁY" : "MUA ĐƯỢC"). \"Chưa kiểm\" không có nghĩa là đạt. Phần mềm không phát hiện được: linh kiện thay đã được Apple hiệu chỉnh, hư hỏng do nước chưa gây lỗi, máy gian lận chưa bị khóa, lỗi chỉ xuất hiện sau nhiều giờ.", 8, .regular, .darkGray))
         end()
         ctx.closePDF()
         return data as Data

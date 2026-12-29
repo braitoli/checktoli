@@ -24,7 +24,7 @@ pub struct App {
 
 impl App {
     pub fn new(dir: PathBuf) -> Arc<App> {
-        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: Default::default(), checked: Mutex::default() })
+        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default() })
     }
 
     fn state(&self) -> Value {
@@ -37,7 +37,7 @@ impl App {
             "started": true, "machine": s.machine, "serial": s.serial_read, "checkedAt": s.checked_at, "caps": s.caps, "expect": s.expect,
             "items": s.items.iter().map(|i| json!({"id": i.id, "group": i.group, "title": i.title, "status": i.status,
                 "label": i.status.label(), "value": i.value, "note": i.note, "critical": i.critical, "manual": manual.contains(&i.id)})).collect::<Vec<_>>(),
-            "verdict": v.label_for(s.expect.new_mac == "1"), "verdictKey": v, "reasons": reasons,
+            "verdict": v.label_for(s.expect.new_mac == "1"), "newMac": s.expect.new_mac == "1", "verdictKey": v, "reasons": reasons,
             "busy": self.busy.load(Relaxed), "log": *self.job.log.lock().unwrap(), "dir": self.dir.to_string_lossy(),
         })
     }
@@ -117,7 +117,7 @@ impl App {
             "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
             "pack": pack.id,
             "tools": pack.tools.iter().zip(&checked.1).map(|(t, c)| json!({"id": t.id, "name": t.name, "state": c.state, "version": c.version,
-                "detail": c.detail, "appStore": matches!(t.install, tools::Install::AppStore { .. }),
+                "detail": c.detail, "note": t.note, "appStore": matches!(t.install, tools::Install::AppStore { .. }),
                 "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
             "appStore": checked.2,
             "busy": self.installer.busy.load(Relaxed),
@@ -137,7 +137,15 @@ impl App {
             let os = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).and_then(|v| v.split('.').next()?.trim().parse().ok()).unwrap_or(0);
             let chosen: Vec<_> = pack.tools.iter().filter(|t| ids.is_empty() || ids.contains(&t.id)).cloned().collect();
             let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
-            app.installer.run(&chosen, os);
+            // Cập nhật từng dòng ngay khi xong, không đợi cả lượt.
+            app.installer.run(&chosen, os, &|t, check| {
+                let mut checked = app.checked.lock().unwrap();
+                if checked.0 == pack.id {
+                    if let Some(i) = pack.tools.iter().position(|x| x.id == t.id) {
+                        checked.1[i] = check;
+                    }
+                }
+            });
             if let Ok(mut c) = awake {
                 let _ = c.kill();
                 let _ = c.wait();
