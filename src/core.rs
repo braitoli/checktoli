@@ -2,7 +2,7 @@
 use crate::collect::Expect;
 use crate::model::{item, verdict, Status, Status::*};
 use crate::session::Session;
-use crate::{fixtures, models, stress, sys};
+use crate::{fixtures, models, stress, sys, tools};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -17,11 +17,14 @@ pub struct App {
     busy: AtomicBool,
     /// Bước đang quét, để giao diện hiện tiến trình
     step: Mutex<String>,
+    installer: tools::Installer,
+    /// Kết quả kiểm gói gần nhất; kiểm lại tốn vài giây nên không làm mỗi lần hỏi tiến độ
+    checked: Mutex<(String, Vec<tools::Check>, &'static str)>,
 }
 
 impl App {
     pub fn new(dir: PathBuf) -> Arc<App> {
-        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default() })
+        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: Default::default(), checked: Mutex::default() })
     }
 
     fn state(&self) -> Value {
@@ -34,7 +37,7 @@ impl App {
             "started": true, "machine": s.machine, "serial": s.serial_read, "checkedAt": s.checked_at, "caps": s.caps, "expect": s.expect,
             "items": s.items.iter().map(|i| json!({"id": i.id, "group": i.group, "title": i.title, "status": i.status,
                 "label": i.status.label(), "value": i.value, "note": i.note, "critical": i.critical, "manual": manual.contains(&i.id)})).collect::<Vec<_>>(),
-            "verdict": v.label(), "verdictKey": v, "reasons": reasons,
+            "verdict": v.label_for(s.expect.new_mac == "1"), "verdictKey": v, "reasons": reasons,
             "busy": self.busy.load(Relaxed), "log": *self.job.log.lock().unwrap(), "dir": self.dir.to_string_lossy(),
         })
     }
@@ -98,6 +101,52 @@ impl App {
             "diskGb": bytes.map(crate::collect::nominal_gb) })
     }
 
+    /// Danh sách gói và trạng thái từng công cụ. `fresh` = kiểm lại trên máy.
+    fn tool_state(&self, pack_id: &str, fresh: bool) -> Value {
+        let packs = tools::packs();
+        let Some(pack) = packs.iter().find(|p| p.id == pack_id).or_else(|| packs.first()) else {
+            return json!({ "packs": [], "pack": "", "tools": [], "appStore": "unknown", "busy": false });
+        };
+        if fresh || self.checked.lock().unwrap().0 != pack.id {
+            let checks = tools::check_all(&pack.tools);
+            *self.checked.lock().unwrap() = (pack.id.clone(), checks, tools::app_store_signed_in());
+        }
+        let checked = self.checked.lock().unwrap();
+        let steps = self.installer.steps.lock().unwrap();
+        json!({
+            "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
+            "pack": pack.id,
+            "tools": pack.tools.iter().zip(&checked.1).map(|(t, c)| json!({"id": t.id, "name": t.name, "state": c.state, "version": c.version,
+                "detail": c.detail, "appStore": matches!(t.install, tools::Install::AppStore { .. }),
+                "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
+            "appStore": checked.2,
+            "busy": self.installer.busy.load(Relaxed),
+        })
+    }
+
+    /// `ids` rỗng = cả gói. Công cụ đang lành luôn được bỏ qua.
+    fn start_install(self: &Arc<Self>, pack_id: &str, ids: Vec<String>) {
+        let Some(pack) = tools::packs().into_iter().find(|p| p.id == pack_id) else { return };
+        if self.installer.busy.swap(true, Relaxed) {
+            return;
+        }
+        self.installer.cancel.store(false, Relaxed);
+        self.installer.steps.lock().unwrap().clear();
+        let app = self.clone();
+        std::thread::spawn(move || {
+            let os = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).and_then(|v| v.split('.').next()?.trim().parse().ok()).unwrap_or(0);
+            let chosen: Vec<_> = pack.tools.iter().filter(|t| ids.is_empty() || ids.contains(&t.id)).cloned().collect();
+            let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
+            app.installer.run(&chosen, os);
+            if let Ok(mut c) = awake {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            app.tool_state(&pack.id, true);
+            app.installer.busy.store(false, Relaxed);
+        });
+    }
+
     pub fn handle(self: &Arc<Self>, path: &str, body: Value) -> Value {
         let text = |k: &str| body[k].as_str().unwrap_or_default().to_string();
         match path {
@@ -105,7 +154,7 @@ impl App {
             "progress" => json!({ "step": *self.step.lock().unwrap(), "log": *self.job.log.lock().unwrap(), "busy": self.busy.load(Relaxed) }),
             "state" => self.state(),
             "start" => {
-                let exp = Expect { serial: text("serial"), made: text("made"), chip: text("chip"), ram: text("ram"), ssd: text("ssd") };
+                let exp = Expect { serial: text("serial"), made: text("made"), chip: text("chip"), ram: text("ram"), ssd: text("ssd"), new_mac: text("new_mac") };
                 self.scan(exp, body["touchid"].as_bool().unwrap_or(false), &text("fixture"));
                 self.state()
             }
@@ -136,6 +185,23 @@ impl App {
                 self.admin_check();
                 self.state()
             }
+            "tools" => self.tool_state(&text("pack"), body["fresh"].as_bool().unwrap_or(false)),
+            "install" => {
+                let ids = body["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                self.start_install(&text("pack"), ids);
+                self.tool_state(&text("pack"), false)
+            }
+            "install_cancel" => {
+                self.installer.cancel.store(true, Relaxed);
+                self.tool_state(&text("pack"), false)
+            }
+            "app_store" => {
+                let tool = tools::packs().into_iter().filter(|p| p.id == text("pack")).flat_map(|p| p.tools).find(|t| t.id == text("id"));
+                if let Some(tools::Install::AppStore { id }) = tool.map(|t| t.install) {
+                    tools::open_app_store(&id);
+                }
+                json!({})
+            }
             "ports" => json!(port_snapshot()),
             "open" => {
                 open_fixed(&text("what"));
@@ -147,6 +213,14 @@ impl App {
             },
             "quit" => {
                 self.job.cancel.store(true, Relaxed);
+                self.installer.cancel.store(true, Relaxed);
+                // Chờ bộ cài dừng và dọn file tạm trước khi thoát.
+                for _ in 0..50 {
+                    if !self.installer.busy.load(Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
                 let _ = self.save();
                 cleanup_after_exit();
                 json!({})

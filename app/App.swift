@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.autostart = env["KT_AUTOSTART"] == "1"
         model.detect()
+        // Kiểm thử tự động: mở thẳng màn gói công cụ, có thể bấm hộ "Cài toàn bộ gói".
+        if env["KT_SCREEN"] == "tools" { model.screen = .tools }
     }
 
     /// Không có menu Sửa thì ⌘V không dán được vào ô nhập.

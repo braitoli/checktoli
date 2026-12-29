@@ -23,6 +23,7 @@ lipo -create dist/obj/KiemTraMac-arm64 dist/obj/KiemTraMac-x86_64 -output "$app/
 strip -x "$app/Contents/MacOS/kiemtramac"
 cp scripts/Info.plist "$app/Contents/Info.plist"
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$app/Contents/Resources/"
+cp -R packs "$app/Contents/Resources/"
 cp HUONG-DAN.html "$out/"
 rm -rf dist/obj
 codesign --force --sign - "$app"
