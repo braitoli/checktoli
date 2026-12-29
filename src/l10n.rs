@@ -82,14 +82,17 @@ mod tests {
         assert_eq!(p, vec![cell("Good"), cell("Fair"), cell("Poor")]);
     }
 
-    /// Bảng dịch thật của máy đang chạy test: mọi ngôn ngữ phải đổi ngược được.
+    /// Bảng dịch thật của máy đang chạy test: mọi ngôn ngữ đổi ngược được, và một chữ
+    /// mang nghĩa xấu không bao giờ bị hiểu thành "đạt" vì trùng chữ tốt của ngôn ngữ khác.
     #[test]
-    fn real_tables_round_trip() {
-        let t = tables("SPiBridgeReporter");
-        for table in &t {
-            for keys in [SECURE_BOOT, ENABLED, NO_YES] {
-                if let Some(word) = table.get(keys[0]).and_then(|v| v.as_string()) {
-                    assert_eq!(key_of(word, keys, &t), Some(keys[0]), "{word}");
+    fn real_tables_never_turn_bad_into_good() {
+        for (reporter, keys, good) in [("SPiBridgeReporter", SECURE_BOOT, 1), ("SPiBridgeReporter", ENABLED, 1),
+            ("SPiBridgeReporter", NO_YES, 1), ("SPPowerReporter", BATTERY, 2)] {
+            let t = tables(reporter);
+            for (i, key) in keys.iter().enumerate() {
+                for word in t.iter().filter_map(|table| table.get(key).and_then(|v| v.as_string())) {
+                    let got = key_of(word, keys, &t).unwrap();
+                    assert_eq!(keys[..good].contains(&got), i < good, "{reporter}: {key} = {word} -> {got}");
                 }
             }
         }
