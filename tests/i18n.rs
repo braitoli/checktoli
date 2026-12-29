@@ -66,8 +66,8 @@ fn arguments(text: &str, calls: &[&str]) -> Vec<String> {
 
 /// Drops Swift `\(...)` parts, including nested parentheses.
 fn without_interpolations(s: &str) -> String {
-    let (mut out, mut depth, mut chars) = (String::new(), 0, s.chars().peekable());
-    while let Some(c) = chars.next() {
+    let (mut out, mut depth, chars) = (String::new(), 0, s.chars());
+    for c in chars {
         match c {
             '(' if depth > 0 => depth += 1,
             ')' if depth > 0 => depth -= 1,
@@ -119,7 +119,7 @@ fn every_language_has_exactly_the_keys_the_code_uses() {
 const SAME: &[&str] = &[
     "Brazil", "Camera", "Canada", "Ethernet (LAN)", "Europe", "France", "India", "Indonesia", "Mexico", "Philippines", "Singapore",
     "Micro", "Microphone", "SSD", "Serial", "Trackpad", "Wi-Fi and Bluetooth", "OK TO BUY", "USB-A port",
-    "Force click", "Test", "Pack", "Fan", "Status", "Stop", "Language", "Result", "Installation", "Installer", "Setup", "Code", "Usage",
+    "Force click", "Test", "Pack", "Fan", "Status", "Stop", "Language", "Result", "Installation", "Installer", "Setup", "Code", "Usage", "Hong Kong / Macao",
 ];
 
 #[test]
