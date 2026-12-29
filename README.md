@@ -113,6 +113,6 @@ cargo test                # includes checks that all 10 languages are complete
 `src/` is the Rust core (the rules), `app/` the SwiftUI interface, joined through the C function `kt_call`.
 Text in the code is the English string; each other language has a catalog in `locales/`.
 Test-only environment variables: `KT_FIXTURE=air|mini|studio|imac|t2|intel|hdd|unknown`, `CHECKTOLI_LANG`, `KT_APPEARANCE=light|dark`,
-`KT_AUTOSTART=1`, `KT_SCREEN=tools`, `KT_SECTION`, `KT_REDACT=1` (hides serial numbers).
+`KT_AUTOSTART=1`, `KT_SET_LANG=vi,ja`, `KT_SCREEN=tools`, `KT_SECTION`, `KT_REDACT=1` (hides serial numbers).
 
 Changes go through pull requests; CI on a macOS runner runs the tests, clippy and the build.

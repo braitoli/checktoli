@@ -32,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.detect()
         // Kiểm thử tự động: mở thẳng màn gói công cụ, có thể bấm hộ "Cài toàn bộ gói".
         if env["KT_SCREEN"] == "tools" { model.screen = .tools }
+        // Test only: switch languages the way the picker does, one every 12 seconds ("vi,ja").
+        for (i, code) in (env["KT_SET_LANG"] ?? "").split(separator: ",").enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12 * Double(i + 1)) { [weak self] in self?.model.setLanguage(String(code)) }
+        }
         // Kiểm thử từ xa (không có quyền ghi màn hình): app tự vẽ cửa sổ của nó ra file PNG mỗi 3 giây.
         if let path = env["KT_SNAPSHOT"] {
             window.setContentSize(NSSize(width: 1080, height: Double(env["KT_HEIGHT"] ?? "") ?? 740))
