@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "แสดงภาพสดเพื่อทดสอบกล้อง ไม่บันทึกและไม่ส่งออก";
+"NSMicrophoneUsageDescription" = "อัดเสียง 3 วินาทีเพื่อทดสอบไมโครโฟน ไม่บันทึกและไม่ส่งออก";
+"NSFaceIDUsageDescription" = "ทดสอบเซนเซอร์ Touch ID";

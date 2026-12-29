@@ -1,88 +1,118 @@
-# KiemTraMac
+<p align="center"><img src="docs/icon.png" width="128" alt="Checktoli icon"></p>
 
-App native (SwiftUI) kiểm tra **Mac cũ** ngay tại chỗ người bán. Tự nhận dạng máy đang chạy (Apple Silicon mọi đời M và Mac Intel),
-rồi kiểm khóa iCloud/MDM, pin, ổ lưu trữ, lỗi hệ thống, số liệu có bị reset, tải nặng, cổng, bàn phím/màn hình/loa/micro/camera;
-xuất báo cáo PDF tiếng Việt kèm kết luận mua / thương lượng / không mua.
-Phần kiểm tra chỉ đọc, chạy từ USB hoặc DMG, không cài đặt, không gửi gì lên mạng. Cần macOS 12 trở lên (bản universal: Apple Silicon và Intel).
+# Checktoli
 
-Có thêm chế độ **Nghiệm thu máy mới mua** (ô chọn ở màn hình đầu: giờ chạy, dữ liệu đã ghi, chu kỳ pin cao thì cảnh báo; kết luận
-NHẬN MÁY / HỎI LẠI NƠI BÁN / KHÔNG NHẬN MÁY), giải mã thị trường bán từ Model Number (VN/A, SA/A, LL/A, CH/A, J/A...) và nút mở checkcoverage.apple.com.
+**Check a used Mac before you pay, accept a new one with confidence, and set it up with one click.**
 
-## Cài đặt gói công cụ
+[![CI](https://github.com/braitoli/checktoli/actions/workflows/ci.yml/badge.svg)](https://github.com/braitoli/checktoli/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/braitoli/checktoli)](https://github.com/braitoli/checktoli/releases/latest)
+![macOS 12+](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple)
+![Universal](https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-blue)
+![10 languages](https://img.shields.io/badge/languages-10-brightgreen)
 
-Nút **Cài đặt gói công cụ** ở màn hình đầu (hoặc mục **Gói công cụ** ở thanh bên). Đây là phần duy nhất cần mạng và ghi lên máy,
-chỉ dùng cho **máy của mình**, không dùng trên máy người bán. Gói **Marketing + AI Agent** (23 công cụ, gồm Homebrew, Node.js, FFmpeg, uv, Docker + Colima, HyperFrames):
+English · [Tiếng Việt](README.vi.md)
 
-- Mỗi công cụ được kiểm trước: app đúng chữ ký nhà phát hành và còn nguyên vẹn, lệnh `--version` chạy được. Đang lành thì bỏ qua, không cài lại.
-- **Cài toàn bộ gói** tải các app thẳng từ nhà phát hành (không cần Apple ID), kiểm chữ ký và Gatekeeper rồi mới chép vào `/Applications`.
-- **Homebrew** cài bằng bộ cài chính thức; macOS hiện hộp thoại hỏi mật khẩu quản trị (mật khẩu đi thẳng tới `sudo`, app không lưu). Dòng `brew shellenv` được thêm vào `~/.zprofile`.
-  Homebrew không còn hỗ trợ cài mới trên **Mac Intel**: máy Intel chưa có sẵn brew thì Node.js, FFmpeg, Docker, HyperFrames không cài được (uv vẫn cài được).
-- Chọn một mục cần thứ khác (vd HyperFrames cần Node.js, Homebrew) thì app tự cài thứ cần trước.
-- **Docker + Colima**: chạy `colima start` trước khi dùng `docker`.
-- **PDFgear** chỉ có trên App Store: đăng nhập Apple ID rồi bấm **Mở App Store**. macOS thường không cho app đọc trạng thái đăng nhập (cần Full Disk Access), khi đó app chỉ nhắc.
-- **Shear** (mã nguồn mở, thay Command X; cần macOS 14): mở một lần rồi cấp quyền Accessibility và Input Monitoring.
-- Nhật ký: `~/Library/Logs/KiemTraMac/install.log`.
+**[⬇ Download the latest release](https://github.com/braitoli/checktoli/releases/latest)**
 
-Thêm gói mới: tạo `packs/<tên>.json` cùng cấu trúc với [packs/marketing-ai.json](packs/marketing-ai.json) (ví dụ `tester.json`, `dev.json`); app tự nhận, `cargo test` kiểm file hợp lệ.
-App tải về bắt buộc ghi `team` (TeamIdentifier chữ ký Apple). Kiểu cài: `cask` (danh mục Homebrew), `url` (DMG/ZIP), `sparkle` (appcast của hãng), `homebrew`, `brew` (formula), `npm`, `script` (bộ cài dòng lệnh chính thức), `appstore`.
+Checktoli is a native macOS app (SwiftUI on a Rust core). It identifies the Mac it runs on, checks it, and gives a plain verdict
+with a report you can keep. The inspection is read-only, needs no network and sends nothing anywhere.
 
-## Tải về (làm trên máy của mình)
+## Buying a used Mac
 
-Repo riêng tư: phải đăng nhập GitHub bằng tài khoản được cấp quyền, nếu không link sẽ báo 404.
-**Không đăng nhập GitHub trên máy người bán.**
+Run it from a USB stick at the seller's place. The verdict is **OK TO BUY**, **NEGOTIATE**, **DO NOT BUY** or **NOT ENOUGH DATA TO DECIDE**.
 
-Vào [bản v0.2.2](https://github.com/braitoli/kiem-tra-mac/releases/tag/v0.2.2) (bản chính thức, mục "Latest"), tải
-`KiemTraMac-v0.2.2-macos-universal.dmg` (hoặc `.zip`) và file `.sha256` cùng tên, rồi kiểm tra:
+- **Locks and ownership:** iCloud Activation Lock, MDM and company enrollment (ADE), tricks that hide them, System Integrity Protection, boot security.
+- **Battery, storage and errors:** health and cycle count, SSD wear and data written, kernel panics, crash reports.
+- **Reset or swapped parts:** cross-checks power-on hours, cycles, data written and the model's release date. See [what can and cannot be detected](docs/RESET-COUNTERS.md).
+- **Stress test:** CPU, GPU, memory, drive speed, temperature and fan.
+- **Hands-on tests:** ports, keyboard, trackpad and Force Click, display, speakers, microphone, camera, Touch ID.
+- **Honest results:** anything not checked is reported as not checked, never as passed.
+
+## Accepting a new Mac
+
+Choose **Newly bought Mac** on the start screen. Checktoli warns when a "new" Mac has already been used (power-on hours, data
+written, charge cycles), decodes the sales market from the model number and links to Apple's coverage page.
+The verdict is **ACCEPT THE MAC**, **CHECK WITH THE STORE** or **DO NOT ACCEPT**.
+
+## Tool packs: set up your own Mac
+
+**Install tool packs** is the only part that uses the network and writes to the Mac. Use it on **your own** Mac, never on a seller's.
+
+The **Marketing + AI Agent** pack has 23 tools:
+
+| Role | Tools |
+|---|---|
+| AI agents | Orca, AGY CLI, Claude Code CLI, ego-browser lite, cua-driver, Muse |
+| Video and images | CapCut, Shottr, FFmpeg + ffprobe, HyperFrames CLI |
+| Developer runtimes | Homebrew, Node.js + npm, uv (Python), Docker + Colima |
+| Office and everyday | Lark, LibreOffice, PDFgear, The Unarchiver |
+| Mac utilities | Maccy, AltTab, Shear, Scroll Reverser, GoTiengViet |
+
+- Each tool is checked first: apps must carry the expected publisher signature and be intact, commands must run. Healthy tools are skipped.
+- Apps are downloaded from their publishers and verified (signature and Gatekeeper) before they are copied to `/Applications`.
+- Homebrew uses the official installer. macOS asks for the administrator password, which goes straight to `sudo` and is not stored.
+  Homebrew no longer supports new installs on Intel Macs, so the tools that need it cannot be installed there unless it is already present.
+- PDFgear exists only in the App Store: sign in there, then use the **Open App Store** button.
+- Shear needs macOS 14 and the Accessibility and Input Monitoring permissions. Run `colima start` before using `docker`.
+- Log: `~/Library/Logs/Checktoli/install.log`.
+
+To add your own pack, create `packs/<name>.json` like [packs/marketing-ai.json](packs/marketing-ai.json); `cargo test` validates it.
+
+## 10 languages
+
+English (default), Tiếng Việt, 简体中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil) and ไทย.
+
+Switch at any time with the language picker on the start screen or in the sidebar, or with the **Language** menu.
+The choice is remembered and applies to the app, the tool packs and the exported reports.
+The camera, microphone and Touch ID permission prompts are shown by macOS and follow the system language.
+
+## Quick start
+
+1. Download `Checktoli-v<version>-macos-universal.dmg` (or `.zip`) and its `.sha256` file from [Releases](https://github.com/braitoli/checktoli/releases/latest).
+2. Verify it: `shasum -a 256 -c Checktoli-v*-macos-universal.dmg.sha256` must print `OK`.
+3. Copy `Checktoli.app` into a folder of its own (for example on a USB stick). Reports are saved next to it, in `Reports`.
+4. Open the app, confirm the detected Mac, and click **Start checking**.
+
+### First launch (Gatekeeper)
+
+Checktoli is **not notarized by Apple** (it is ad-hoc signed), so macOS blocks a downloaded copy at first. Either:
+
+- remove the download flag before opening it: `xattr -cr /path/to/Checktoli` (on your own Mac, before taking the USB stick along), or
+- open the app once, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+On macOS 14 and earlier you can also right-click the app and choose **Open**.
+
+The step-by-step procedure (stress test, Apple Diagnostics, erasing, reading the result) is in [GUIDE.md](GUIDE.md).
+**Run the check before the seller erases the Mac**: erasing removes the error logs.
+Sample report (simulated data): [HTML](samples/sample-report.html) · [Markdown](samples/sample-report.md).
+
+## Command line
+
+The command-line tool is built from source:
 
 ```sh
-cd ~/Downloads && shasum -a 256 -c KiemTraMac-v0.2.2-macos-universal.dmg.sha256
+cargo run --release -- --help
+cargo run --release -- --fixture intel --lang de --out /tmp/report   # simulated data; drop --fixture to read this Mac
 ```
 
-Phải thấy `OK`. Một file dùng cho mọi máy.
+## Status and limits
 
-**App chưa được Apple công chứng (notarize)**, nên cần gỡ cờ "tải từ Internet" trước khi mang đi.
+- Run on real hardware: MacBook Pro 14" M4 Pro (earlier versions) and Mac mini M4 on macOS 26. Other models, Intel Macs and macOS 12–25
+  are covered only by simulated data in the tests.
+- Software cannot detect everything: parts that Apple has calibrated, liquid damage that has not failed yet, or counters rewritten with special tools.
+- The reset warnings have not been tested against a real erase or DFU restore.
+- Translations other than English and Vietnamese have not been reviewed by native speakers. Corrections are welcome.
 
-## Chạy lần đầu
-
-**Cách nên dùng (báo cáo nằm cạnh app trên USB):**
-
-1. Mở DMG, kéo `KiemTraMac.app` và `HUONG-DAN.html` vào thư mục `KiemTraMac` trên USB (zip: giải nén rồi chép cả thư mục).
-2. `xattr -cr /Volumes/TÊN-USB/KiemTraMac` (USB định dạng exFAT có thể in vài dòng `Operation not permitted` cho file `._*`; bỏ qua được)
-3. Trên máy người bán: nhấp đúp `KiemTraMac.app`, xem máy được nhận dạng, nhập serial trên hộp (không bắt buộc), bấm **Bắt đầu kiểm tra**.
-
-**Chạy thẳng từ DMG:** chép file `.dmg` vào USB, chạy `xattr -c /Volumes/TÊN-USB/*.dmg`, ở máy người bán nhấp đúp DMG rồi nhấp đúp app.
-DMG chỉ đọc nên không `xattr` được app bên trong (vì vậy phải gỡ cờ trên file `.dmg`); báo cáo ghi vào thư mục `BaoCao` nằm cạnh file `.dmg` trên USB,
-không thấy USB thì ghi vào `Desktop/KiemTraMac` của máy người bán (chép về rồi xóa).
-
-Nếu macOS vẫn chặn: **Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Vẫn mở (Open Anyway)**, cần mật khẩu máy đó.
-
-Toàn bộ quy trình (tải nặng, Apple Diagnostics, xóa máy, đọc kết quả): [HUONG-DAN.html](HUONG-DAN.html), có sẵn trong DMG và zip.
-**Chạy app trước khi xóa máy**, vì xóa máy làm mất log lỗi. Báo cáo mẫu: [samples/bao-cao-mau.pdf](samples/bao-cao-mau.pdf) (dữ liệu giả lập), [bản HTML](samples/bao-cao-mau.html).
-
-## Giới hạn của v0.3.0
-
-- **Máy thật đã chạy:** MacBook Pro 14" M4 Pro (Mac16,8), macOS 27.3.1 (bản v0.2.x); Mac mini M4 (Mac16,10), macOS 26.6.2 (bản v0.3.0: quét máy, bài tải 10 phút, cài gói công cụ).
-- **Chưa chạy trên máy thật:** MacBook Air, MacBook Neo, iMac, Mac Studio, Mac Pro, mọi Mac Intel (có hoặc không có chip T2), macOS 12–25. Các đời này mới kiểm bằng dữ liệu giả lập trong test.
-- Trình cài gói mới chạy thật trên Apple Silicon, máy đã có Command Line Tools; chưa thử trên máy vừa cài mới hoàn toàn hay Mac Intel.
-- Danh sách cổng là danh sách chung theo dòng máy: cổng máy không có thì chấm **Máy không có bộ phận này**.
-- Chưa kiểm: kiểm tra nâng cao bằng mật khẩu admin, cắm thiết bị thật vào cổng, và các bài màn hình, loa, micro, camera, trackpad, Touch ID bằng tay người.
-- Các cảnh báo "số liệu bị reset" chưa thử với xóa máy / DFU restore thật. Xem [docs/RESET-SO-LIEU.md](docs/RESET-SO-LIEU.md).
-- App ký ad-hoc, chưa công chứng.
-
-Chi tiết đã kiểm / chưa kiểm và khảo sát công cụ có sẵn: [docs/KHAO-SAT.md](docs/KHAO-SAT.md).
-
-## Phát triển
+## Development
 
 ```sh
-cargo test
-./scripts/build.sh      # -> dist/KiemTraMac-v<phiên bản>-macos-universal.zip, .dmg và .sha256 (cần Xcode và 2 target Rust)
-cargo run --release --bin kiemtramac-cli -- --fixture intel --out /tmp/bc   # không cửa sổ; bỏ --fixture để đọc máy thật
-swift scripts/icon.swift && iconutil -c icns assets/AppIcon.iconset -o assets/AppIcon.icns   # vẽ lại biểu tượng
+cargo test                # includes checks that all 10 languages are complete
+./scripts/build.sh        # -> dist/Checktoli-v<version>-macos-universal.zip, .dmg and .sha256 (Xcode and both Rust targets)
 ```
 
-`src/` là lõi Rust (luật kiểm), `app/` là giao diện SwiftUI, nối với nhau qua hàm C `kt_call`.
-Biến môi trường chỉ để kiểm thử: `KT_FIXTURE=air|mini|studio|imac|t2|intel|hdd|unknown` (dữ liệu giả lập), `KT_APPEARANCE=light|dark`,
-`KT_AUTOSTART=1`, `KT_SECTION`, `KT_TEST`, `KT_REDACT=1` (che serial), `KT_BACKGROUND=1`, `KT_AUTOSAVE=1`.
+`src/` is the Rust core (the rules), `app/` the SwiftUI interface, joined through the C function `kt_call`.
+Text in the code is the English string; each other language has a catalog in `locales/`.
+Test-only environment variables: `KT_FIXTURE=air|mini|studio|imac|t2|intel|hdd|unknown`, `CHECKTOLI_LANG`, `KT_APPEARANCE=light|dark`,
+`KT_AUTOSTART=1`, `KT_SCREEN=tools`, `KT_SECTION`, `KT_REDACT=1` (hides serial numbers).
 
-Thay đổi sau bản đầu đi qua pull request. CI (runner macOS) chạy test, clippy, `scripts/build.sh` và lưu bản đóng gói thành artifact `KiemTraMac`.
-Biến môi trường kiểm thử màn gói công cụ: `KT_SCREEN=tools`, `KT_AUTOINSTALL=1`; `KT_SNAPSHOT=/đường/dẫn.png` (app tự chụp cửa sổ, `KT_HEIGHT` đổi chiều cao).
+Changes go through pull requests; CI on a macOS runner runs the tests, clippy and the build.

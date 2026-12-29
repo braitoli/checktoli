@@ -1,5 +1,5 @@
 #!/bin/sh
-# Đóng gói Checktoli.app (universal: Apple Silicon + Intel, macOS 12 trở lên) thành zip và DMG.
+# Packages Checktoli.app (universal: Apple Silicon + Intel, macOS 12 or later) as a zip and a DMG.
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target" MACOSX_DEPLOYMENT_TARGET=12.0
@@ -23,8 +23,8 @@ lipo -create dist/obj/Checktoli-arm64 dist/obj/Checktoli-x86_64 -output "$app/Co
 strip -x "$app/Contents/MacOS/checktoli"
 cp scripts/Info.plist "$app/Contents/Info.plist"
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$app/Contents/Resources/"
-cp -R packs "$app/Contents/Resources/"
-cp HUONG-DAN.html "$out/"
+cp -R packs scripts/lproj/*.lproj "$app/Contents/Resources/"
+cp GUIDE.md "$out/"
 rm -rf dist/obj
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

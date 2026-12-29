@@ -32,7 +32,7 @@ pub fn raw(name: &str) -> Option<Raw> {
     };
     let generation = (name != "unknown").then(|| generation.to_string());
     let secure = chip.is_some() || bridge.is_some();
-    let mut hw = json!({"machine_name": family, "machine_model": id, "physical_memory": ram, "serial_number": format!("GIALAP-{}", name.to_uppercase())});
+    let mut hw = json!({"machine_name": family, "machine_model": id, "physical_memory": ram, "serial_number": format!("SAMPLE-{}", name.to_uppercase())});
     if let Some(c) = chip {
         hw["chip_type"] = json!(c);
     }

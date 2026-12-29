@@ -505,14 +505,14 @@ mod tests {
         let raw = || crate::fixtures::raw("air").unwrap();
         let typed = Expect { serial: "SAI".into(), ram: "8".into(), made: "03/2024".into(), ..Default::default() };
         Session::from_raw(raw(), typed, &dir).save(&dir).unwrap();
-        let prefill = saved_expect(&dir, &raw().caps, "GIALAP-AIR");
+        let prefill = saved_expect(&dir, &raw().caps, "SAMPLE-AIR");
         assert_eq!((prefill.serial.as_str(), prefill.ram.as_str(), prefill.made.as_str()), ("SAI", "8", "03/2024"));
         let again = Session::from_raw(raw(), prefill, &dir);
         for id in ["serial", "ram"] {
             assert_eq!(status(&again.items, id), Status::Fail, "{id}");
         }
         Session::from_raw(raw(), Expect::default(), &dir).save(&dir).unwrap();
-        assert!(saved_expect(&dir, &raw().caps, "GIALAP-AIR").ram.is_empty());
+        assert!(saved_expect(&dir, &raw().caps, "SAMPLE-AIR").ram.is_empty());
         assert_eq!(status(&Session::from_raw(raw(), Expect::default(), &dir).items, "ram"), Status::Info);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -531,13 +531,13 @@ mod tests {
     fn a_v031_state_file_loads_and_is_translated() {
         let dir = std::env::temp_dir().join(format!("kt-legacy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let old = r#"{"expect":{"ram":"8"},"serial_read":"GIALAP-MINI","machine":"m","checked_at":"28/12/2026 10:00","items":[
+        let old = r#"{"expect":{"ram":"8"},"serial_read":"SAMPLE-MINI","machine":"m","checked_at":"28/12/2026 10:00","items":[
             {"id":"screen","group":"9. Kiểm bằng tay","title":"Cổng xuất hình","status":"pass","value":"Đã xem đủ 6 màu","note":"(lần chạy trước) Cắm màn hình và xem các màu.","critical":true},
             {"id":"port_hdmi","group":"7. Kết nối","title":"HDMI","status":"na","value":"người kiểm xác nhận máy không có","note":"","critical":false},
             {"id":"x_erase","group":"6b","title":"t","status":"info","value":"05/07/2026 (1 ngày trước)","note":"a. Lần kiểm trước: 01/01/2026","critical":false}]}"#;
-        std::fs::write(dir.join("MacMini-GIALAP-MINI.json"), old).unwrap();
+        std::fs::write(dir.join("MacMini-SAMPLE-MINI.json"), old).unwrap();
         let raw = crate::fixtures::raw("mini").unwrap();
-        assert_eq!(saved_expect(&dir, &raw.caps, "GIALAP-MINI").ram, "8");
+        assert_eq!(saved_expect(&dir, &raw.caps, "SAMPLE-MINI").ram, "8");
         let s = Session::from_raw(raw, Expect::default(), &dir);
         let find = |id: &str| s.items.iter().find(|i| i.id == id).unwrap();
         let screen = find("screen");
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(i18n::render(&Session::note_of(screen), "en"), "(previous run) Connect a display and view the colors.");
         assert_eq!(find("port_hdmi").value, t(BY_HAND_NA));
         s.save(&dir).unwrap();
-        assert!(dir.join("MacMini-GIALAP-MINI.state.json").is_file() && dir.join("MacMini-GIALAP-MINI.md").is_file());
+        assert!(dir.join("MacMini-SAMPLE-MINI.state.json").is_file() && dir.join("MacMini-SAMPLE-MINI.md").is_file());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

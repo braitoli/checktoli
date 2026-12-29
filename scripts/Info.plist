@@ -6,12 +6,13 @@
   <key>CFBundleName</key><string>Checktoli</string>
   <key>CFBundleDisplayName</key><string>Checktoli</string>
   <key>CFBundleExecutable</key><string>checktoli</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.4.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSCameraUsageDescription</key><string>Xem hình trực tiếp để kiểm tra camera. Không lưu, không gửi đi.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Thu thử 3 giây để kiểm tra micro. Không lưu, không gửi đi.</string>
-  <key>NSFaceIDUsageDescription</key><string>Kiểm tra cảm biến vân tay.</string>
+  <key>NSCameraUsageDescription</key><string>Shows the live picture to test the camera. Nothing is saved or sent.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Records 3 seconds to test the microphone. Nothing is saved or sent.</string>
+  <key>NSFaceIDUsageDescription</key><string>Tests the Touch ID sensor.</string>
 </dict></plist>

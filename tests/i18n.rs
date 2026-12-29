@@ -172,7 +172,7 @@ fn reports_contain_no_unmarked_prose() {
     const DATA: &[&str] = &[
         "Mac", "MacBook", "Air", "Pro", "mini", "iMac", "Studio", "Apple", "Intel", "Core", "Quad", "Xeon", "Neo", "Max", "Ultra", "macOS", "RAM", "GB", "GHz",
         "Secure", "Boot", "System", "Integrity", "Protection", "Signed", "Volume", "SMART", "Verified", "Gatekeeper", "Wi", "Fi", "Bluetooth", "Touch", "ID",
-        "Kernel", "panic", "GPU", "restart", "Diagnostics", "Activation", "Lock", "Model", "MacMini", "GIALAP", "DEP", "MDM", "No", "SSD", "HDMI", "Force", "click",
+        "Kernel", "panic", "GPU", "restart", "Diagnostics", "Activation", "Lock", "Model", "MacMini", "SAMPLE", "DEP", "MDM", "No", "SSD", "HDMI", "Force", "click",
         "Chip", "Good", "Normal", "Full", "Security", "Enabled", "Disabled", "Yes", "amfi", "nvram", "Fusion", "Drive", "unknown", "AIR", "MINI", "STUDIO", "IMAC", "INTEL", "HDD", "UNKNOWN", "Fair", "Service", "Recommended",
         // Model names from the fixtures.
         "Dual", "Early", "Late", "Mid", "inch", "MacBookAir", "MacBookPro", "Thunderbolt", "with", "and",
@@ -189,4 +189,19 @@ fn reports_contain_no_unmarked_prose() {
         }
     }
     assert!(words.is_empty(), "{words:#?}");
+}
+
+/// The strings macOS shows in its camera, microphone and Touch ID prompts.
+#[test]
+fn every_language_has_the_permission_prompts() {
+    let plist = std::fs::read_to_string("scripts/Info.plist").unwrap();
+    let keys: Vec<&str> = plist.split("<key>").filter_map(|p| p.split("</key>").next()).filter(|k| k.ends_with("UsageDescription")).collect();
+    assert_eq!(keys.len(), 3);
+    for lang in checktoli::i18n::LANGUAGES {
+        let lang = lang.0;
+        let text = std::fs::read_to_string(format!("scripts/lproj/{lang}.lproj/InfoPlist.strings")).unwrap();
+        for key in &keys {
+            assert!(text.contains(&format!("\"{key}\" = \"")), "{lang}: {key}");
+        }
+    }
 }

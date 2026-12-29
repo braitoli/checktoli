@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "显示实时画面以测试摄像头。不保存、不发送。";
+"NSMicrophoneUsageDescription" = "录制 3 秒以测试麦克风。不保存、不发送。";
+"NSFaceIDUsageDescription" = "测试触控 ID 传感器。";
