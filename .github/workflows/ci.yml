@@ -13,3 +13,8 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: sh scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KiemTraMac
+          path: dist/*
+          if-no-files-found: error

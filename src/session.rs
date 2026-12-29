@@ -288,15 +288,16 @@ table{{border-collapse:collapse;width:100%;margin-top:14px}} td,th{{border-botto
 th{{background:#f6f8fa}} td.s{{white-space:nowrap}} small{{display:block;color:#656d76}}
 b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606a;border:1px dashed #8c959f;padding:0 4px}} b.a{{color:#8c959f}} b.i{{color:#0969da}}
 @media print{{body{{margin:0}} tr{{break-inside:avoid}} *{{-webkit-print-color-adjust:exact}}}}
-</style><h1>Báo cáo kiểm tra Mac cũ</h1>
+</style><h1>{heading}</h1>
 <p>{machine}<br>Serial: <b>{serial}</b> · Kiểm lúc {at}</p>
 <div class=v><h2>{verdict}</h2><ul>{reasons}</ul>
 <p>Đạt {p} · Cảnh báo {w} · Lỗi {f} · Chưa kiểm {n}</p></div>
 <table>{rows}</table>
 <p><small>* Mục bắt buộc: còn chưa kiểm thì không được kết luận "MUA ĐƯỢC". "CHƯA KIỂM" không có nghĩa là đạt.
 Phần mềm không phát hiện được: linh kiện thay đã được Apple hiệu chỉnh, hư hỏng do nước chưa gây lỗi, máy có nguồn gốc gian lận nhưng chưa khóa, và lỗi chỉ xuất hiện sau nhiều giờ.</small></p></html>"#,
+            heading = if self.expect.new_mac == "1" { "Biên bản nghiệm thu Mac mới" } else { "Báo cáo kiểm tra Mac cũ" },
             stem = esc(&self.stem()), machine = esc(&self.machine), serial = esc(&self.serial_read), at = esc(&self.checked_at),
-            verdict = v.label(),
+            verdict = v.label_for(self.expect.new_mac == "1"),
             reasons = reasons.iter().map(|r| format!("<li>{}</li>", esc(r))).collect::<String>(),
             p = count(Pass), w = count(Warn), f = count(Fail), n = count(NotChecked),
         )

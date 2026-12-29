@@ -19,6 +19,8 @@ pub struct Expect {
     pub ram: String,
     /// GB
     pub ssd: String,
+    /// "1" = nghiệm thu máy mới mua: số giờ chạy, dữ liệu đã ghi, chu kỳ pin phải gần như bằng không
+    pub new_mac: String,
 }
 
 #[derive(Default)]
@@ -270,10 +272,54 @@ pub fn evaluate(raw: &Raw, exp: &Expect) -> Vec<Item> {
     security(&mut v, raw);
     battery(&mut v, raw);
     ssd(&mut v, raw);
+    if exp.new_mac == "1" {
+        brand_new(&mut v, raw);
+    }
     history(&mut v, raw);
     crate::reset::evaluate(&mut v, raw, exp);
     radios(&mut v, raw);
     v
+}
+
+/// Máy mới nguyên hộp chỉ chạy thử ở nhà máy: vượt các mức rộng tay này thì hỏi lại nơi bán.
+fn brand_new(v: &mut [Item], raw: &Raw) {
+    let used = |id: &str, v: &mut [Item]| {
+        if let Some(i) = v.iter_mut().find(|i| i.id == id && i.status != Fail) {
+            i.status = Warn;
+            i.note = "Cao bất thường với máy mới: máy có thể đã dùng, trưng bày hoặc đổi trả.".into();
+        }
+    };
+    if let Some(m) = &raw.smart {
+        if m.power_on_hours > 50 {
+            used("usage", v);
+        }
+        if m.tb_written > 1.0 {
+            used("tbw", v);
+        }
+    }
+    if battery_values(&raw.power).cycles.is_some_and(|c| c > 10) {
+        used("cycles", v);
+    }
+}
+
+/// Thị trường bán theo chữ đứng trước "/A" của Model Number (vd "MU9D3CH/A"). Mã lạ thì nói là không rõ.
+pub fn market(model_number: &str) -> Option<(&str, &'static str)> {
+    const MARKETS: &[(&str, &str)] = &[
+        ("VN", "Việt Nam"), ("SA", "Đông Nam Á (tham khảo)"), ("LL", "Mỹ"), ("CH", "Trung Quốc đại lục"),
+        ("ZP", "Hồng Kông / Ma Cao"), ("ZA", "Singapore"), ("KH", "Hàn Quốc"), ("TA", "Đài Loan"), ("TH", "Thái Lan"),
+        ("HN", "Ấn Độ"), ("PP", "Philippines"), ("ID", "Indonesia"), ("AB", "Trung Đông"), ("BZ", "Brazil"), ("ZD", "Châu Âu"),
+        ("ZE", "Châu Âu"), ("FN", "Pháp"), ("RU", "Nga"), ("TU", "Thổ Nhĩ Kỳ"), ("JA", "Nhật Bản"), ("J", "Nhật Bản"), ("X", "Úc / New Zealand"),
+        ("B", "Anh"), ("D", "Đức"), ("F", "Pháp"), ("C", "Canada"), ("E", "Mexico"), ("T", "Ý"), ("Y", "Tây Ban Nha"),
+    ];
+    let part = model_number.split_once('/')?.0;
+    let end = |n: usize| part.len().checked_sub(n).and_then(|i| part.get(i..));
+    // Mã bán lẻ chuẩn dài 5 ký tự rồi tới mã nước. Mã đặt cấu hình riêng (Z...) dài khác: dò đuôi đã biết.
+    let code = if part.starts_with('Z') && part.len() > 7 {
+        MARKETS.iter().find_map(|(c, _)| end(c.len()).filter(|e| e == c))?
+    } else {
+        part.get(5..).filter(|c| !c.is_empty())?
+    };
+    Some((code, MARKETS.iter().find(|(c, _)| *c == code).map_or("không rõ thị trường", |m| m.1)))
 }
 
 fn first_number(s: &str) -> Option<u64> {
@@ -348,7 +394,8 @@ fn identity(v: &mut Vec<Item>, raw: &Raw, exp: &Expect) {
             Some('M') => (Info, "Bắt đầu bằng M: máy bán lẻ."),
             _ => (Info, "Tham khảo."),
         };
-        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", st, m.clone(), note));
+        let sold = market(&m).map(|(code, name)| format!("{m} · mã {code}/A: {name}")).unwrap_or_else(|| m.clone());
+        v.push(item(G, "part_number", "Mã cấu hình (Model Number)", st, sold, note));
     }
 }
 
@@ -668,6 +715,27 @@ mod tests {
         assert!(v.iter().all(|i| !matches!(i.status, Warn | Fail)));
         raw.caps = crate::models::tests::of("MacBook Air", "Mac15,12", Some("Apple M3"), None);
         assert_eq!(status(&evaluate(&raw, &exp), "shutdowns"), Warn);
+    }
+
+    #[test]
+    fn new_mac_mode_flags_used_hardware_and_market_code_is_read() {
+        let (mut raw, mut exp) = mini();
+        let mut d = [0u8; 512];
+        (d[3], d[4]) = (100, 99);
+        d[128..136].copy_from_slice(&280u64.to_le_bytes());
+        raw.smart = Some(iokit::parse_smart(&d));
+        assert_eq!(status(&evaluate(&raw, &exp), "usage"), Info);
+        exp.new_mac = "1".into();
+        let v = evaluate(&raw, &exp);
+        assert_eq!((status(&v, "usage"), status(&v, "tbw")), (Warn, Pass));
+        assert_eq!(market("MU9D3CH/A"), Some(("CH", "Trung Quốc đại lục")));
+        assert_eq!(market("Z1234J/A").map(|m| m.0), Some("J"));
+        assert_eq!(market("MU9D3QQ/A").map(|m| m.1), Some("không rõ thị trường"));
+        assert_eq!(market("MU9D3"), None);
+        assert_eq!(market("MU9D3JA/A"), Some(("JA", "Nhật Bản")));
+        assert_eq!(market("MGN63SA/A").map(|m| m.0), Some("SA"));
+        assert_eq!(market("MNW83X/A").map(|m| m.1), Some("Úc / New Zealand"));
+        assert_eq!(market("Z1JK0004XLL/A").map(|m| m.0), Some("LL"));
     }
 
     #[test]

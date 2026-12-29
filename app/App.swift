@@ -19,14 +19,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         window.center()
         if env["KT_BACKGROUND"] == "1" {
-            // Chụp màn hình tự động: không giành bàn phím của người đang dùng máy.
-            window.orderFrontRegardless()
+            // Kiểm thử tự động: không giành bàn phím, không che cửa sổ của người đang dùng máy.
+            window.orderBack(nil)
         } else {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
         model.autostart = env["KT_AUTOSTART"] == "1"
         model.detect()
+        // Kiểm thử tự động: mở thẳng màn gói công cụ, có thể bấm hộ "Cài toàn bộ gói".
+        if env["KT_SCREEN"] == "tools" { model.screen = .tools }
+        // Kiểm thử từ xa (không có quyền ghi màn hình): app tự vẽ cửa sổ của nó ra file PNG mỗi 3 giây.
+        if let path = env["KT_SNAPSHOT"] {
+            window.setContentSize(NSSize(width: 1080, height: Double(env["KT_HEIGHT"] ?? "") ?? 740))
+            Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                guard let view = self?.window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: image)
+                try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+        }
     }
 
     /// Không có menu Sửa thì ⌘V không dán được vào ô nhập.

@@ -2,7 +2,7 @@ import AppKit
 import LocalAuthentication
 import SwiftUI
 
-enum Screen { case start, scanning, main }
+enum Screen { case start, scanning, main, tools }
 
 /// Mục đang chọn ở thanh bên: "overview", "report", "load" hoặc tên nhóm kiểm.
 final class Model: ObservableObject {
@@ -18,6 +18,7 @@ final class Model: ObservableObject {
     @Published var ram = ""
     @Published var ssd = ""
     @Published var made = ""
+    @Published var newMac = false
     @Published var message = ""
     var autostart = false
     private var timer: Timer?
@@ -72,6 +73,7 @@ final class Model: ObservableObject {
             self.ram = d.saved["ram"] ?? ""
             self.ssd = d.saved["ssd"] ?? ""
             self.made = d.saved["made"] ?? ""
+            self.newMac = d.saved["new_mac"] == "1"
             self.detected = d
             if self.autostart { self.autostart = false; self.start() }
         }
@@ -83,7 +85,7 @@ final class Model: ObservableObject {
         scanId += 1
         let id = scanId
         poll()
-        Core.call(Report.self, "start", ["serial": serial, "chip": chip, "ram": ram, "ssd": ssd, "made": made, "touchid": Model.hasTouchID]) { r in
+        Core.call(Report.self, "start", ["serial": serial, "chip": chip, "ram": ram, "ssd": ssd, "made": made, "new_mac": newMac ? "1" : "", "touchid": Model.hasTouchID]) { r in
             guard id == self.scanId else { return }
             self.apply(r)
             self.screen = .main

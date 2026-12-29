@@ -47,9 +47,20 @@
 <li>"Không thấy mâu thuẫn" không có nghĩa là chắc chắn chưa reset.</li>
 </ul>
 
+<h2>Nghiệm thu Mac mới mua</h2>
+<p>Ở màn hình đầu, chọn <b>Nghiệm thu máy mới mua</b> rồi kiểm như trên. Máy đã chạy trên 50 giờ, ghi trên 1 TB hoặc sạc trên 10 chu kỳ sẽ bị cảnh báo. Kết luận: <b>NHẬN MÁY</b> / <b>HỎI LẠI NƠI BÁN</b> / <b>KHÔNG NHẬN MÁY</b>.</p>
+
+<h2>Cài đặt gói công cụ (chỉ dùng cho máy của mình)</h2>
+<ol>
+<li>Nối mạng, mở app, bấm <b>Cài đặt gói công cụ</b>. Danh sách cho biết cái nào đã có, cái nào thiếu hoặc bị lỗi.</li>
+<li>Bấm <b>Cài toàn bộ gói</b> (hoặc chọn từng mục). Công cụ đang lành được bỏ qua. Không cần Apple ID, trừ PDFgear (App Store).</li>
+<li>Mục báo <b>làm tiếp bằng tay</b>: theo dòng hướng dẫn rồi bấm <b>Kiểm lại</b>. Shear cần cấp quyền Accessibility và Input Monitoring.</li>
+<li>Lỗi cài đặt xem trong <code>~/Library/Logs/KiemTraMac/install.log</code>.</li>
+</ol>
+
 <h2>App không làm / không biết được</h2>
 <ul>
-<li>Không đọc tệp cá nhân, không gửi gì đi. Ghi duy nhất: báo cáo trên USB và một file tạm 1 GB trên ổ máy (tự xóa). macOS vẫn có thể ghi nhận trong log hệ thống là app đã chạy, và để lại vài thư mục rỗng mang tên app trong thư mục tạm mà macOS không cho xóa (bước xóa máy sẽ xóa).</li>
+<li>Phần kiểm tra không đọc tệp cá nhân, không gửi gì đi. Ghi duy nhất: báo cáo trên USB và một file tạm 1 GB trên ổ máy (tự xóa). macOS vẫn có thể ghi nhận trong log hệ thống là app đã chạy, và để lại vài thư mục rỗng mang tên app trong thư mục tạm mà macOS không cho xóa (bước xóa máy sẽ xóa).</li>
 <li>Không phát hiện được linh kiện thay mà macOS không báo, vào nước chưa gây lỗi, máy gian lận chưa khóa, lỗi chỉ xảy ra sau nhiều giờ, ô RAM mà hệ điều hành đang dùng.</li>
 <li>Không đếm được lần tắt nguồn ép buộc hay sập nguồn không để lại file panic (chỉ có số “tắt đột ngột” của SSD).</li>
 <li>Nếu macOS chạy app từ bản sao tạm và không thấy USB, báo cáo ghi vào <code>Desktop/KiemTraMac</code> — chép về rồi xóa. Đường dẫn hiện ra khi lưu báo cáo.</li>

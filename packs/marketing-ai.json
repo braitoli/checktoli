@@ -1,0 +1,28 @@
+{
+  "id": "marketing-ai",
+  "name": "Marketing + AI Agent",
+  "tools": [
+    {"id": "orca", "name": "Orca", "app": "Orca.app", "team": "6CX3WHS9HZ", "app_cli": "Contents/Resources/bin/orca",
+     "install": {"type": "url", "url": "https://github.com/stablyai/orca/releases/latest/download/orca-macos-arm64.dmg", "url_intel": "https://github.com/stablyai/orca/releases/latest/download/orca-macos-x64.dmg"}},
+    {"id": "agy", "name": "AGY CLI", "cli": "agy", "install": {"type": "script", "url": "https://antigravity.google/cli/install.sh"}},
+    {"id": "claude", "name": "Claude Code CLI", "cli": "claude", "install": {"type": "script", "url": "https://claude.ai/install.sh"}},
+    {"id": "ego-lite", "name": "ego-browser lite", "app": "ego lite.app", "team": "JGQLC6YQYJ", "app_cli": "Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser", "link": true, "install": {"type": "cask", "token": "ego-lite"}},
+    {"id": "lark", "name": "Lark", "app": "LarkSuite.app", "team": "JBRN9C6V7T", "install": {"type": "cask", "token": "lark"}},
+    {"id": "unarchiver", "name": "The Unarchiver", "app": "The Unarchiver.app", "team": "S8EX82NJP6", "install": {"type": "cask", "token": "the-unarchiver"}},
+    {"id": "capcut", "name": "CapCut", "app": "CapCut.app", "team": "22MMUN2RN5", "install": {"type": "cask", "token": "capcut"}},
+    {"id": "shottr", "name": "Shottr", "app": "Shottr.app", "team": "2Y683PRQWN", "install": {"type": "cask", "token": "shottr"}},
+    {"id": "maccy", "name": "Maccy", "app": "Maccy.app", "team": "MN3X4648SC", "install": {"type": "cask", "token": "maccy"}},
+    {"id": "alt-tab", "name": "AltTab", "app": "AltTab.app", "team": "QXD7GW8FHY", "install": {"type": "cask", "token": "alt-tab"}},
+    {"id": "shear", "name": "Shear (⌘X cắt file, thay Command X)", "app": "Shear.app", "team": "UXDS8WGFWL",
+     "note": "Mở Shear một lần rồi cấp quyền Accessibility và Input Monitoring",
+     "install": {"type": "url", "url": "https://github.com/flewgg/Shear/releases/latest/download/Shear.dmg"}},
+    {"id": "cua-driver", "name": "cua-driver", "app": "CuaDriver.app", "team": "YCK386LBJ7", "app_cli": "Contents/MacOS/cua-driver",
+     "install": {"type": "script", "url": "https://cua.ai/driver/install.sh", "args": ["--no-permissions", "--no-test"]}},
+    {"id": "gotiengviet", "name": "GoTiengViet", "app": "GoTiengViet.app", "team": "KHEMQ2FD9E", "install": {"type": "cask", "token": "gotiengviet"}},
+    {"id": "libreoffice", "name": "LibreOffice", "app": "LibreOffice.app", "team": "7P5S3ZLCN7", "install": {"type": "cask", "token": "libreoffice"}},
+    {"id": "muse", "name": "Muse", "app": "Muse.app", "team": "V9WTTPBFK9",
+     "install": {"type": "sparkle", "feed": "https://www.facebook.com/endo/release/appcast.xml?channel=production"}},
+    {"id": "pdfgear", "name": "PDFgear", "app": "PDFgear.app", "team": "HFJS6TAVDF", "install": {"type": "appstore", "id": "6469021132"}},
+    {"id": "scroll-reverser", "name": "Scroll Reverser", "app": "Scroll Reverser.app", "team": "6W6K75YWQ9", "install": {"type": "cask", "token": "scroll-reverser"}}
+  ]
+}

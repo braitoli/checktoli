@@ -75,6 +75,16 @@ impl Verdict {
             Verdict::Buy => "MUA ĐƯỢC",
         }
     }
+
+    /// Chữ kết luận theo mục đích: mua máy cũ hay nghiệm thu máy mới.
+    pub fn label_for(self, new_mac: bool) -> &'static str {
+        match self {
+            Verdict::DoNotBuy if new_mac => "KHÔNG NHẬN MÁY",
+            Verdict::Negotiate if new_mac => "HỎI LẠI NƠI BÁN",
+            Verdict::Buy if new_mac => "NHẬN MÁY",
+            v => v.label(),
+        }
+    }
 }
 
 /// LỖI bất kỳ → không mua. Còn mục bắt buộc chưa kiểm → chưa đủ dữ liệu

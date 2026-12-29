@@ -19,6 +19,7 @@ struct Report: Decodable {
     var items: [Item]?
     var verdict: String?
     var verdictKey: String?
+    var newMac: Bool?
     var reasons: [String]?
     var busy: Bool?
     var log: String?
@@ -30,6 +31,24 @@ struct Detected: Decodable {
     let diskGb: Int?
     /// Thông tin tin rao đã nhập lần trước cho máy này
     let saved: [String: String]
+}
+
+struct PackRef: Decodable, Identifiable {
+    let id, name: String
+}
+
+struct ToolItem: Decodable, Identifiable {
+    let id, name, state, version, detail: String
+    let appStore: Bool
+    let phase, message, note: String?
+}
+
+struct ToolState: Decodable {
+    let packs: [PackRef]
+    let pack: String
+    let tools: [ToolItem]
+    let appStore: String
+    let busy: Bool
 }
 
 struct Progress: Decodable {

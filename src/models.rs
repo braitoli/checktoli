@@ -95,7 +95,7 @@ pub fn caps(d: &Detected) -> Caps {
     let t1 = !apple_silicon && bridge.contains("T1");
     let laptop = family.starts_with("MacBook");
     let imac = family.starts_with("iMac");
-    let fans = !family.is_empty() && !(family == "MacBook" || (family == "MacBook Air" && apple_silicon));
+    let fans = !family.is_empty() && !(family == "MacBook" || family == "MacBook Neo" || (family == "MacBook Air" && apple_silicon));
     Caps {
         touchbar: TOUCH_BAR.contains(&model_id.as_str()),
         // Ưu tiên năm trong tên máy tự khai; bảng dựng sẵn chỉ dự phòng.
@@ -145,6 +145,12 @@ pub mod tests {
         assert!(!studio.laptop && studio.fans && !studio.camera && !studio.builtin_display);
         let t2 = of("MacBook Pro", "MacBookPro15,2", None, Some("Apple T2 Security Chip"));
         assert!(t2.t2 && t2.touchbar && t2.fans && t2.secure_chip());
+        for (id, chip) in [("Mac14,8", Some("Apple M2 Ultra")), ("MacPro7,1", None)] {
+            let pro = of("Mac Pro", id, chip, None);
+            assert!(!pro.laptop && pro.fans && !pro.camera && !pro.mic && !pro.builtin_display, "{id}");
+        }
+        let neo = of("MacBook Neo", "Mac17,5", Some("Apple A18 Pro"), None);
+        assert!(neo.laptop && !neo.fans && neo.camera && neo.apple_silicon);
         let old = of("MacBook Air", "MacBookAir7,2", None, None);
         assert!(old.fans && !old.secure_chip() && !old.apple_silicon);
         assert_eq!(of("MacBook Air", "Mac99,1", Some("Apple M9"), None).release_year, None);
