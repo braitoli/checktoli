@@ -11,6 +11,7 @@ pub mod reset;
 pub mod session;
 pub mod stress;
 pub mod sys;
+pub mod tools;
 
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Arc, OnceLock};

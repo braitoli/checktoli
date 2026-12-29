@@ -32,6 +32,24 @@ struct Detected: Decodable {
     let saved: [String: String]
 }
 
+struct PackRef: Decodable, Identifiable {
+    let id, name: String
+}
+
+struct ToolItem: Decodable, Identifiable {
+    let id, name, state, version, detail: String
+    let appStore: Bool
+    let phase, message: String?
+}
+
+struct ToolState: Decodable {
+    let packs: [PackRef]
+    let pack: String
+    let tools: [ToolItem]
+    let appStore: String
+    let busy: Bool
+}
+
 struct Progress: Decodable {
     let step, log: String
     let busy: Bool

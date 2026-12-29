@@ -62,6 +62,7 @@ struct RootView: View {
             case .start: StartView()
             case .scanning: ScanningView()
             case .main: MainView()
+            case .tools: ToolsView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,7 +77,7 @@ struct StartView: View {
             VStack(spacing: 18) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 76, height: 76)
                 Text("Kiểm tra Mac cũ").font(.largeTitle.bold())
-                Text("Chỉ đọc, không cần mạng, không gửi dữ liệu đi đâu.").foregroundColor(.secondary)
+                Text("Phần kiểm tra chỉ đọc, không cần mạng, không gửi dữ liệu đi đâu.").foregroundColor(.secondary)
                 Card {
                     if let d = model.detected {
                         HStack(spacing: 16) {
@@ -113,9 +114,11 @@ struct StartView: View {
                     field("RAM (GB)", "vd 16", $model.ram)
                     field("Ổ lưu trữ (GB)", "vd 512 hoặc 1TB", $model.ssd)
                     field("Tháng sản xuất", "MM/YYYY", $model.made)
+                    Toggle("Nghiệm thu máy mới mua (đã chạy nhiều, đã ghi nhiều thì cảnh báo)", isOn: $model.newMac)
                 }
                 Button("Bắt đầu kiểm tra") { model.start() }.buttonStyle(BigButton()).keyboardShortcut(.defaultAction)
                     .disabled(model.detected == nil)
+                Button { model.screen = .tools } label: { Label("Cài đặt gói công cụ (cần mạng)", systemImage: "square.and.arrow.down.on.square") }
             }
             .frame(maxWidth: 560)
             .padding(32)
@@ -167,6 +170,9 @@ struct MainView: View {
                 Section(header: Text("Kết quả")) {
                     Label("Tổng quan", systemImage: "gauge").tag("overview")
                     Label("Báo cáo PDF", systemImage: "doc.richtext").tag("report")
+                }
+                Section(header: Text("Cài đặt")) {
+                    Button { model.screen = .tools } label: { Label("Gói công cụ", systemImage: "square.and.arrow.down.on.square") }.buttonStyle(.plain)
                 }
                 Section(header: Text("Hạng mục")) {
                     ForEach(model.groups, id: \.self) { g in
