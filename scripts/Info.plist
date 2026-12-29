@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.braitoli.kiemtramac</string>
+  <key>CFBundleIdentifier</key><string>com.braitoli.checktoli</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleName</key><string>KiemTraMac</string>
-  <key>CFBundleDisplayName</key><string>Kiểm tra Mac cũ</string>
-  <key>CFBundleExecutable</key><string>kiemtramac</string>
+  <key>CFBundleName</key><string>Checktoli</string>
+  <key>CFBundleDisplayName</key><string>Checktoli</string>
+  <key>CFBundleExecutable</key><string>checktoli</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.1</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSCameraUsageDescription</key><string>Xem hình trực tiếp để kiểm tra camera. Không lưu, không gửi đi.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Thu thử 3 giây để kiểm tra micro. Không lưu, không gửi đi.</string>
-  <key>NSFaceIDUsageDescription</key><string>Kiểm tra cảm biến vân tay.</string>
+  <key>NSCameraUsageDescription</key><string>Shows the live picture to test the camera. Nothing is saved or sent.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Records 3 seconds to test the microphone. Nothing is saved or sent.</string>
+  <key>NSFaceIDUsageDescription</key><string>Tests the Touch ID sensor.</string>
 </dict></plist>

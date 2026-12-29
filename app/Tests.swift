@@ -17,17 +17,17 @@ struct TestSheet: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(item.title).font(.title2.bold())
-            Text(item.note.replacingOccurrences(of: "(lần chạy trước) ", with: "")).foregroundColor(.secondary)
+            Text(item.hint).foregroundColor(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(result).font(.callout.monospacedDigit()).frame(minHeight: 18)
+            Text(R(result)).font(.callout.monospacedDigit()).frame(minHeight: 18)
             HStack {
-                Button("Đóng") { model.test = nil }.keyboardShortcut(.cancelAction)
+                Button(L("Close")) { model.test = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if !item.critical { Button("Máy không có") { done("na") } }
-                Button { done("fail") } label: { Label("Lỗi", systemImage: "xmark.octagon.fill") }
-                Button { done("warn") } label: { Label("Cảnh báo", systemImage: "exclamationmark.triangle.fill") }
-                Button { done("pass") } label: { Label("Đạt", systemImage: "checkmark.circle.fill") }.disabled(!canPass)
+                if !item.critical { Button(L("Not on this Mac")) { done("na") } }
+                Button { done("fail") } label: { Label(L("Fail"), systemImage: "xmark.octagon.fill") }
+                Button { done("warn") } label: { Label(L("Warning"), systemImage: "exclamationmark.triangle.fill") }
+                Button { done("pass") } label: { Label(L("Pass"), systemImage: "checkmark.circle.fill") }.disabled(!canPass)
             }
         }
         .padding(20)
@@ -106,7 +106,7 @@ struct KeyboardTest: View {
                     }
                 }
             }
-            Text("Hàng F: giữ fn rồi bấm. Phím máy không có (bàn phím ISO/JIS khác nhau): nhấp chuột vào phím đó để bỏ qua.")
+            Text(L("F row: hold fn while pressing. Keys this Mac lacks (ISO/JIS layouts differ): click the key to skip it."))
                 .font(.caption).foregroundColor(.secondary).padding(.top, 6)
         }
         .onAppear {
@@ -126,9 +126,9 @@ struct KeyboardTest: View {
         let keys = rows.flatMap { $0 }.filter { !absent.contains($0.code) }
         let missing = keys.filter { !seen.contains($0.code) }
         canPass = missing.isEmpty
-        result = "\(keys.count - missing.count)/\(keys.count) phím"
-            + (absent.isEmpty ? "" : ", bỏ qua \(absent.count)")
-            + (missing.isEmpty ? "" : ", chưa bấm: " + missing.prefix(8).map(\.label).joined(separator: " "))
+        result = K("{0}/{1} keys", keys.count - missing.count, keys.count)
+            + (absent.isEmpty ? "" : K(", skipped {0}", absent.count))
+            + (missing.isEmpty ? "" : K(", not pressed: {0}", missing.prefix(8).map(\.label).joined(separator: " ")))
     }
 }
 
@@ -166,9 +166,9 @@ private final class PadView: NSView {
 
     private func send() {
         if force {
-            report(forces == 0 ? "Chưa nhận force click" : "Đã nhận force click (\(forces))")
+            report(forces == 0 ? K("No force click detected yet") : K("Force click detected ({0})", forces))
         } else {
-            report("\(cells.count)/\(Self.cols * Self.rows) ô · bấm \(clicks) · bấm phải \(rights) · cuộn \(scrolls > 0 ? "có" : "chưa") · phóng to \(zooms > 0 ? "có" : "chưa")")
+            report(K("{0}/{1} cells · clicks {2} · right-clicks {3} · scroll: {4} · zoom: {5}", cells.count, Self.cols * Self.rows, clicks, rights, scrolls > 0 ? K("yes") : K("not yet"), zooms > 0 ? K("yes") : K("not yet")))
         }
     }
 
@@ -224,13 +224,13 @@ struct ScreenTest: View {
     @State private var window: ColorWindow?
     var body: some View {
         VStack(spacing: 14) {
-            Text("Lau màn hình, tăng độ sáng tối đa, tắt đèn phòng. Nhấp chuột để đổi màu: đen (hở sáng), trắng (điểm chết, ố vàng), đỏ, xanh lá, xanh dương, xám (vệt). Phím Esc để thoát.")
+            Text(L("Clean the screen, set full brightness, turn off the lights. Click to change color: black (light bleed), white (dead pixels, yellowing), red, green, blue, gray (streaks). Press Esc to exit."))
                 .multilineTextAlignment(.center)
-            Button("Xem toàn màn hình") {
+            Button(L("View full screen")) {
                 guard let screen = NSApp.keyWindow?.screen ?? NSScreen.main else { return }
                 let w = ColorWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
                 w.isReleasedWhenClosed = false
-                w.finished = { result = $0 ? "Đã xem đủ 6 màu" : "Thoát giữa chừng" }
+                w.finished = { result = $0 ? K("Viewed all 6 colors") : K("Exited early") }
                 w.setFrame(screen.frame, display: true)
                 window = w
                 w.begin()
@@ -282,12 +282,12 @@ private func audioDevice(input: Bool) -> (name: String, builtIn: Bool) {
     }
     var device = AudioObjectID(0)
     let which = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
-    guard read(AudioObjectID(kAudioObjectSystemObject), which, &device), device != 0 else { return ("không có thiết bị", false) }
+    guard read(AudioObjectID(kAudioObjectSystemObject), which, &device), device != 0 else { return (L("no device"), false) }
     var name: Unmanaged<CFString>?
     var transport = UInt32(0)
     _ = read(device, kAudioObjectPropertyName, &name)
     _ = read(device, kAudioDevicePropertyTransportType, &transport)
-    let text = name?.takeRetainedValue() as String? ?? "không rõ tên"
+    let text = name?.takeRetainedValue() as String? ?? L("unknown name")
     // Tai nghe cắm giắc vẫn là thiết bị trong máy: nhận ra qua nguồn dữ liệu, không qua tên (tên được dịch).
     var source = UInt32(0)
     var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource,
@@ -301,7 +301,7 @@ private func audioDevice(input: Bool) -> (name: String, builtIn: Bool) {
 private struct DeviceLine: View {
     let device: (name: String, builtIn: Bool)
     var body: some View {
-        Label("Đang dùng: \(device.name)" + (device.builtIn ? "" : ". Đây không phải thiết bị trong máy: rút tai nghe, chọn thiết bị trong máy ở Cài đặt > Âm thanh rồi mở lại."),
+        Label(L("In use: {0}", device.name) + (device.builtIn ? "" : " " + L("This is not the built-in device: unplug headphones, pick the built-in one in Settings > Sound, then reopen.")),
               systemImage: device.builtIn ? "checkmark.circle" : "exclamationmark.triangle.fill")
             .foregroundColor(device.builtIn ? .secondary : .orange)
             .multilineTextAlignment(.center)
@@ -315,12 +315,12 @@ struct SpeakerTest: View {
     var body: some View {
         VStack(spacing: 14) {
             DeviceLine(device: device)
-            Text("Chỉnh âm lượng khoảng 70%. Nghe từng bên: không rè, không mất tiếng.")
+            Text(L("Set volume to about 70%. Listen to each side: no buzzing, no dropouts."))
             HStack {
-                Button("Loa trái") { tone.play(pan: -1, from: 440, to: 440, seconds: 1.2) }
-                Button("Loa phải") { tone.play(pan: 1, from: 440, to: 440, seconds: 1.2) }
-                Button("Cả hai") { tone.play(pan: 0, from: 440, to: 440, seconds: 1.2) }
-                Button("Quét 80 Hz → 12 kHz") { tone.play(pan: 0, from: 80, to: 12000, seconds: 8) }
+                Button(L("Left speaker")) { tone.play(pan: -1, from: 440, to: 440, seconds: 1.2) }
+                Button(L("Right speaker")) { tone.play(pan: 1, from: 440, to: 440, seconds: 1.2) }
+                Button(L("Both")) { tone.play(pan: 0, from: 440, to: 440, seconds: 1.2) }
+                Button(L("Sweep {0}", "80 Hz → 12 kHz")) { tone.play(pan: 0, from: 80, to: 12000, seconds: 8) }
             }
             .controlSize(.large)
         }
@@ -332,7 +332,7 @@ struct SpeakerTest: View {
 /// Ghi âm chỉ nằm trong bộ nhớ, không ghi ra ổ.
 private final class Recorder: ObservableObject {
     @Published var level: Float = 0
-    @Published var state = "Đang mở micro…"
+    @Published var state = K("Opening the microphone…")
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var buffers: [AVAudioPCMBuffer] = []
@@ -340,13 +340,13 @@ private final class Recorder: ObservableObject {
 
     func start() {
         AVCaptureDevice.requestAccess(for: .audio) { ok in
-            DispatchQueue.main.async { ok ? self.open() : (self.state = "Chưa được cấp quyền micro.") }
+            DispatchQueue.main.async { ok ? self.open() : (self.state = K("Microphone access not granted.")) }
         }
     }
     private func open() {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { state = "Không mở được micro."; return }
+        guard format.sampleRate > 0 else { state = K("Could not open the microphone."); return }
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] b, _ in
@@ -357,19 +357,19 @@ private final class Recorder: ObservableObject {
                 if self?.recording == true { self?.buffers.append(b) }
             }
         }
-        state = (try? engine.start()) == nil ? "Không mở được micro." : "Nói thử, thanh phải nhảy."
+        state = (try? engine.start()) == nil ? K("Could not open the microphone.") : K("Speak: the bar should move.")
     }
     func record(done: @escaping () -> Void) {
         guard engine.isRunning else { return }
         buffers = []
         recording = true
-        state = "Đang ghi 3 giây…"
+        state = K("Recording 3 seconds…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             self.recording = false
             self.player.stop()
             self.buffers.forEach { self.player.scheduleBuffer($0) }
             self.player.play()
-            self.state = "Đang phát lại."
+            self.state = K("Playing back.")
             done()
         }
     }
@@ -388,9 +388,9 @@ struct MicTest: View {
     var body: some View {
         VStack(spacing: 14) {
             DeviceLine(device: device)
-            Text(mic.state)
+            Text(R(mic.state))
             ProgressView(value: Double(min(mic.level * 2, 1))).frame(width: 360)
-            Button("Ghi 3 giây rồi nghe lại") { mic.record { result = "Đã ghi và phát lại" } }.controlSize(.large)
+            Button(L("Record 3 seconds, then listen")) { mic.record { result = K("Recorded and played back") } }.controlSize(.large)
         }
         .onAppear { device = audioDevice(input: true); canPass = device.builtIn; mic.start() }
         .onDisappear { mic.stop() }
@@ -401,7 +401,7 @@ struct MicTest: View {
 
 private final class CameraView: NSView {
     private let session = AVCaptureSession()
-    private let label = NSTextField(labelWithString: "Đang mở camera…")
+    private let label = NSTextField(labelWithString: L("Opening the camera…"))
     private var preview: CALayer?
 
     /// Khung nhìn có thể chưa có kích thước lúc camera mở xong.
@@ -429,7 +429,7 @@ private final class CameraView: NSView {
             return true
         }
         guard ok, let device = builtIn, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
-            label.stringValue = ok ? "Không tìm thấy camera trong máy." : "Chưa được cấp quyền camera."
+            label.stringValue = ok ? L("No built-in camera found.") : L("Camera access not granted.")
             return
         }
         session.addInput(input)
@@ -439,7 +439,7 @@ private final class CameraView: NSView {
         preview.videoGravity = .resizeAspect
         layer?.addSublayer(preview)
         needsLayout = true
-        label.stringValue = "\(device.localizedName): hình phải rõ, không sọc, không đốm; đèn xanh cạnh camera sáng."
+        label.stringValue = L("{0}: the picture must be clear, with no stripes or spots; the green light beside the camera is on.", device.localizedName)
         DispatchQueue.global().async { self.session.startRunning() }
     }
 }
@@ -456,15 +456,15 @@ struct TouchTest: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "touchid").font(.system(size: 52)).foregroundColor(.pink)
-            Button("Thử Touch ID") {
+            Button(L("Test Touch ID")) {
                 let context = LAContext()
                 var error: NSError?
                 guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-                    result = "Không thử được: \(error?.localizedDescription ?? "không rõ")"
+                    result = K("Cannot test: {0}", error?.localizedDescription ?? K("unknown"))
                     return
                 }
-                context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "kiểm tra cảm biến Touch ID") { ok, _ in
-                    DispatchQueue.main.async { result = ok ? "Touch ID nhận vân tay" : "Không nhận hoặc đã hủy" }
+                context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: L("check the Touch ID sensor")) { ok, _ in
+                    DispatchQueue.main.async { result = ok ? K("Touch ID read the fingerprint") : K("Not recognized, or cancelled") }
                 }
             }
             .controlSize(.large)
@@ -479,39 +479,52 @@ struct PortTest: View {
     let id: String
     @Binding var result: String
     let passed: (String) -> Void
-    @State private var status = "Rút thiết bị khỏi cổng này. Đang ghi nhận hiện trạng…"
+    @State private var status = K("Unplug anything from this port. Recording the current state…")
     @State private var alive = true
 
     private var hint: String {
         switch id {
-        case "port_eth": return "cáp mạng nối router"
-        case "port_hdmi": return "cáp HDMI ra màn hình"
-        case "port_jack": return "tai nghe 3,5 mm"
-        case "port_magsafe": return "sạc MagSafe (rút mọi sạc khác trước)"
-        case "port_sd": return "thẻ SD"
-        default: return "USB, ổ hoặc màn hình vào đúng cổng này"
+        case "port_eth": return L("an Ethernet cable to a router")
+        case "port_hdmi": return L("an HDMI cable to a display")
+        case "port_jack": return L("3.5 mm headphones")
+        case "port_magsafe": return L("the MagSafe charger (unplug other chargers first)")
+        case "port_sd": return L("an SD card")
+        default: return L("a USB device, drive or display into this port")
         }
     }
     private var wanted: [String] {
         switch id {
-        case "port_eth": return ["Mạng"]
-        case "port_hdmi": return ["Màn hình"]
-        case "port_jack": return ["Âm thanh trong máy"]
-        case "port_magsafe": return ["Đang cấp nguồn"]
-        case "port_sd": return ["USB", "Thẻ"]
-        default: return ["USB", "Thunderbolt", "Màn hình"]
+        case "port_eth": return ["network"]
+        case "port_hdmi": return ["display"]
+        case "port_jack": return ["audio"]
+        case "port_magsafe": return ["power"]
+        case "port_sd": return ["usb", "card"]
+        default: return ["usb", "thunderbolt", "display"]
+        }
+    }
+
+    private func name(_ d: PortDevice) -> String {
+        let a = d.args + ["", ""]
+        switch d.kind {
+        case "usb": return K("USB (port {0}): {1}", a[0], a[1].isEmpty ? K("USB device") : a[1])
+        case "thunderbolt": return K("Thunderbolt port {0}", a[0])
+        case "display": return K("External display: {0}", a[0])
+        case "audio": return K("Built-in audio: {0}", a[0])
+        case "audio_external": return K("External audio: {0}", a[0])
+        case "network": return K("Network connected: {0}", a[0])
+        default: return K("Power connected")
         }
     }
 
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "cable.connector").font(.system(size: 40)).foregroundColor(.accentColor)
-            Text(status).multilineTextAlignment(.center)
+            Text(R(status)).multilineTextAlignment(.center)
         }
         .onAppear {
-            Core.call([String].self, "ports") { base in
-                status = "Cắm ngay \(hint). Đang chờ…"
-                tick(base)
+            Core.call([PortDevice].self, "ports") { base in
+                status = K("Now plug in {0}. Waiting…", hint)
+                tick(base.map(name))
             }
         }
         .onDisappear { alive = false }
@@ -519,18 +532,18 @@ struct PortTest: View {
 
     private func tick(_ base: [String]) {
         guard alive else { return }
-        Core.call([String].self, "ports") { now in
+        Core.call([PortDevice].self, "ports") { now in
             guard alive else { return }
-            // Chỉ tính thiết bị đúng loại của cổng đang thử.
-            let added = now.filter { x in !base.contains(x) && wanted.contains { x.hasPrefix($0) } }
+            // Only count devices of the kind this port takes.
+            let added = now.filter { wanted.contains($0.kind) && !base.contains(name($0)) }
             if added.isEmpty {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick(base) }
                 return
             }
-            let key = added.first { $0.hasPrefix("USB") || $0.hasPrefix("Thunderbolt") }
-            result = "Nhận: " + added.joined(separator: "; ")
+            let key = added.first { $0.kind == "usb" || $0.kind == "thunderbolt" }.map(name)
+            result = K("Detected: {0}", added.map(name).joined(separator: "; "))
             if let key = key, PortTest.used.contains(where: { $0.value == key && $0.key != id }) {
-                status = result + "\nTrùng cổng đã thử ở mục khác, kiểm lại vị trí cắm."
+                status = result + "\n" + K("Same port as another test: check where you plugged in.")
                 return
             }
             if let key = key { PortTest.used[id] = key }

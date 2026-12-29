@@ -1,7 +1,7 @@
-# KiemTraMac
+# Checktoli
 
 Kiểm tra Mac cũ tại chỗ người bán. Từ v0.2.0: giao diện SwiftUI native trên lõi Rust, universal (macOS 12+), chỉ đọc, chạy từ USB.
-Hướng dẫn dùng: [HUONG-DAN.html](../HUONG-DAN.html). Báo cáo mẫu: [samples/bao-cao-mau.html](../samples/bao-cao-mau.html).
+Hướng dẫn dùng: [HUONG-DAN.html](HUONG-DAN.html). Báo cáo mẫu: [samples/sample-report.html](../../samples/sample-report.html).
 
 ```sh
 ./scripts/build.sh                       # -> dist/*.zip, *.dmg (universal, macOS 12+, ký ad-hoc)

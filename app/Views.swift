@@ -70,57 +70,69 @@ struct RootView: View {
     }
 }
 
+struct LanguagePicker: View {
+    @EnvironmentObject var model: Model
+    var body: some View {
+        Picker(selection: Binding(get: { model.lang }, set: { model.setLanguage($0) })) {
+            ForEach(model.languages) { Text($0.name).tag($0.code) }
+        } label: {
+            Image(systemName: "globe")
+        }
+    }
+}
+
 struct StartView: View {
     @EnvironmentObject var model: Model
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 76, height: 76)
-                Text("Kiểm tra Mac").font(.largeTitle.bold())
-                Text("Phần kiểm tra chỉ đọc, không cần mạng, không gửi dữ liệu đi đâu.").foregroundColor(.secondary)
+                Text("Checktoli").font(.largeTitle.bold())
+                Text(L("Checking is read-only, needs no network and sends nothing anywhere.")).foregroundColor(.secondary)
                 Card {
                     if let d = model.detected {
                         HStack(spacing: 16) {
                             Image(systemName: machineSymbol(d.family)).font(.system(size: 40)).foregroundColor(.accentColor).frame(width: 60)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(d.generation.isEmpty ? (d.family.isEmpty ? "Không nhận ra máy" : d.family) : d.generation)
+                                Text(d.generation.isEmpty ? (d.family.isEmpty ? L("Unrecognized Mac") : d.family) : d.generation)
                                     .font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                                Text([d.chip, d.ram.isEmpty ? "" : "RAM \(d.ram)", d.diskGb.map { "ổ \($0) GB" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                                Text("macOS \(d.os) · mã đời \(d.model)").foregroundColor(.secondary)
-                                Text("Serial \(model.masked(d.serial))").foregroundColor(.secondary).textSelection(.enabled)
+                                Text([d.chip, d.ram.isEmpty ? "" : "RAM \(d.ram)", d.diskGb.map { L("{0} GB drive", $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                Text(L("macOS {0} · model {1}", d.os, d.model)).foregroundColor(.secondary)
+                                Text(L("Serial {0}", model.masked(d.serial))).foregroundColor(.secondary).textSelection(.enabled)
                             }
                             Spacer()
                         }
                         if d.generation.isEmpty {
-                            Label("Không nhận ra đời máy này. Vẫn kiểm được; vài đối chiếu theo đời máy sẽ ghi KHÔNG THỂ XÁC ĐỊNH.", systemImage: "questionmark.circle")
+                            Label(L("This model is not recognized. It can still be checked; some model-specific comparisons will say CANNOT BE DETERMINED."), systemImage: "questionmark.circle")
                                 .foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
                         } else {
-                            Label("Tự nhận dạng máy đang chạy", systemImage: "checkmark.seal").foregroundColor(.green)
+                            Label(L("Identified the Mac this is running on"), systemImage: "checkmark.seal").foregroundColor(.green)
                         }
                         if !Core.fixture.isEmpty {
-                            Label("DỮ LIỆU GIẢ LẬP, không phải máy thật", systemImage: "testtube.2").foregroundColor(.orange)
+                            Label(L("SIMULATED DATA, not a real Mac"), systemImage: "testtube.2").foregroundColor(.orange)
                         }
                     } else {
-                        HStack { ProgressView().controlSize(.small); Text("Đang nhận dạng máy…") }
+                        HStack { ProgressView().controlSize(.small); Text(L("Identifying the Mac…")) }
                     }
                 }
                 Card {
-                    Text("So với tin rao (không bắt buộc)").font(.headline)
+                    Text(L("Compare with the listing (optional)")).font(.headline)
                     if model.detected?.saved.values.contains(where: { !$0.isEmpty }) == true {
-                        Text("Đã điền sẵn từ lần kiểm trước của máy này. Sai thì sửa hoặc xóa.").font(.caption).foregroundColor(.secondary)
+                        Text(L("Filled in from the last check of this Mac. Edit or clear if wrong.")).font(.caption).foregroundColor(.secondary)
                     }
-                    field("Serial trên hộp hoặc đáy máy", "vd C02XXXXXXXXX", $model.serial)
-                    field("Chip", "vd M2 Pro, i5", $model.chip)
-                    field("RAM (GB)", "vd 16", $model.ram)
-                    field("Ổ lưu trữ (GB)", "vd 512 hoặc 1TB", $model.ssd)
-                    field("Tháng sản xuất", "MM/YYYY", $model.made)
-                    Toggle("Nghiệm thu máy mới mua (đã chạy nhiều, đã ghi nhiều thì cảnh báo)", isOn: $model.newMac)
+                    field(L("Serial on the box or bottom"), L("e.g. {0}", "C02XXXXXXXXX"), $model.serial)
+                    field("Chip", L("e.g. {0}", "M2 Pro, i5"), $model.chip)
+                    field("RAM (GB)", L("e.g. {0}", "16"), $model.ram)
+                    field(L("Storage (GB)"), L("e.g. {0}", "512, 1TB"), $model.ssd)
+                    field(L("Manufacture month"), "MM/YYYY", $model.made)
+                    Toggle(L("Newly bought Mac (warn if it has already been used)"), isOn: $model.newMac)
                 }
-                Button("Bắt đầu kiểm tra") { model.start() }.buttonStyle(BigButton()).keyboardShortcut(.defaultAction)
+                Button(L("Start checking")) { model.start() }.buttonStyle(BigButton()).keyboardShortcut(.defaultAction)
                     .disabled(model.detected == nil)
-                Button { model.screen = .tools } label: { Label("Cài đặt gói công cụ (cần mạng)", systemImage: "square.and.arrow.down.on.square") }
+                Button { model.screen = .tools } label: { Label(L("Install tool packs (needs network)"), systemImage: "square.and.arrow.down.on.square") }
             }
             .frame(maxWidth: 560)
+            .overlay(LanguagePicker().frame(width: 190), alignment: .topTrailing)
             .padding(32)
             .frame(maxWidth: .infinity)
         }
@@ -136,11 +148,11 @@ struct StartView: View {
 
 struct ScanningView: View {
     @EnvironmentObject var model: Model
-    static let steps = ["Nhận dạng máy", "Ổ lưu trữ", "Pin và nguồn", "Khóa máy và bảo mật", "Lịch sử lỗi và cài đặt", "Wi-Fi và Bluetooth"]
+    static var steps: [String] { [L("Identifying the Mac"), L("Storage"), L("Battery and power"), L("Locks and security"), L("Error and install history"), L("Wi-Fi and Bluetooth")] }
     var body: some View {
         let at = ScanningView.steps.firstIndex(of: model.step) ?? 0
         VStack(spacing: 18) {
-            Text("Đang kiểm tra máy").font(.title.bold())
+            Text(L("Checking this Mac")).font(.title.bold())
             ProgressView(value: Double(at) + 0.5, total: Double(ScanningView.steps.count))
             Card {
                 ForEach(Array(ScanningView.steps.enumerated()), id: \.offset) { n, name in
@@ -156,7 +168,7 @@ struct ScanningView: View {
                     }.frame(height: 20)
                 }
             }
-            Button("Hủy") { model.cancelScan() }.keyboardShortcut(.cancelAction)
+            Button(L("Cancel")) { model.cancelScan() }.keyboardShortcut(.cancelAction)
         }
         .frame(maxWidth: 440)
     }
@@ -167,14 +179,15 @@ struct MainView: View {
     var body: some View {
         NavigationView {
             List(selection: $model.section) {
-                Section(header: Text("Kết quả")) {
-                    Label("Tổng quan", systemImage: "gauge").tag("overview")
-                    Label("Báo cáo PDF", systemImage: "doc.richtext").tag("report")
+                Section(header: Text(L("Results"))) {
+                    Label(L("Overview"), systemImage: "gauge").tag("overview")
+                    Label(L("PDF report"), systemImage: "doc.richtext").tag("report")
                 }
-                Section(header: Text("Cài đặt")) {
-                    Button { model.screen = .tools } label: { Label("Gói công cụ", systemImage: "square.and.arrow.down.on.square") }.buttonStyle(.plain)
+                Section(header: Text(L("Setup"))) {
+                    Button { model.screen = .tools } label: { Label(L("Tool packs"), systemImage: "square.and.arrow.down.on.square") }.buttonStyle(.plain)
+                    LanguagePicker()
                 }
-                Section(header: Text("Hạng mục")) {
+                Section(header: Text(L("Categories"))) {
                     ForEach(model.groups, id: \.self) { g in
                         HStack(spacing: 6) {
                             Label(Model.groupName(g), systemImage: symbol(g)).lineLimit(1)
@@ -244,7 +257,7 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.report.machine ?? "").font(.headline)
-                    Text("Serial \(model.masked(model.report.serial ?? "")) · kiểm lúc \(model.report.checkedAt ?? "")").foregroundColor(.secondary)
+                    Text(L("Serial {0} · checked at {1}", model.masked(model.report.serial ?? ""), model.report.checkedAt ?? "")).foregroundColor(.secondary)
                 }
                 HStack(alignment: .top, spacing: 14) {
                     Image(systemName: look.symbol).font(.system(size: 42)).foregroundColor(look.color)
@@ -262,25 +275,25 @@ struct OverviewView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(look.color.opacity(0.5), lineWidth: 1.5))
 
                 HStack(spacing: 12) {
-                    tile("pass", "Đạt")
-                    tile("warn", "Cảnh báo")
-                    tile("fail", "Lỗi")
-                    tile("not_checked", "Chưa kiểm")
-                    tile("na", "Không áp dụng")
+                    tile("pass", L("Passed"))
+                    tile("warn", L("Warnings"))
+                    tile("fail", L("Failed"))
+                    tile("not_checked", L("Not checked"))
+                    tile("na", L("Not applicable"))
                 }
                 categories
                 LoadCard()
                 Card {
-                    Text("Việc tiếp theo").font(.headline)
+                    Text(L("Next steps")).font(.headline)
                     HStack {
-                        Button { model.rescan() } label: { Label("Quét lại", systemImage: "arrow.clockwise") }.disabled(model.busy)
-                        Button { model.screen = .start } label: { Label("Sửa thông tin tin rao", systemImage: "pencil") }.disabled(model.busy)
-                        Button { model.send("admin") } label: { Label("Kiểm tra nâng cao (cần mật khẩu admin)", systemImage: "key") }
-                        Button { model.section = "report" } label: { Label("Xuất báo cáo", systemImage: "square.and.arrow.up") }
+                        Button { model.rescan() } label: { Label(L("Scan again"), systemImage: "arrow.clockwise") }.disabled(model.busy)
+                        Button { model.screen = .start } label: { Label(L("Edit listing details"), systemImage: "pencil") }.disabled(model.busy)
+                        Button { model.send("admin") } label: { Label(L("Advanced check (admin password)"), systemImage: "key") }
+                        Button { model.section = "report" } label: { Label(L("Export report"), systemImage: "square.and.arrow.up") }
                     }
-                    if !model.message.isEmpty { Text(model.message).foregroundColor(.secondary) }
+                    if !model.message.isEmpty { Text(R(model.message)).foregroundColor(.secondary) }
                 }
-                Text("\"Chưa kiểm\" không có nghĩa là đạt. Phần mềm không phát hiện được: linh kiện thay đã được hiệu chỉnh, nước vào chưa gây lỗi, máy gian lận chưa bị khóa, lỗi chỉ hiện sau nhiều giờ.")
+                Text(L("\"Not checked\" does not mean passed.") + " " + L("Software cannot detect: replaced parts that Apple has calibrated, liquid damage that has not failed yet, fraudulently obtained Macs that are not locked, and faults that only appear after many hours."))
                     .font(.caption).foregroundColor(.secondary)
             }
             .padding(20)
@@ -290,19 +303,19 @@ struct OverviewView: View {
     /// Một dòng mỗi hạng mục, bấm để mở.
     private var categories: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Chi tiết theo hạng mục").font(.headline)
+            Text(L("Details by category")).font(.headline)
             VStack(spacing: 0) {
                 ForEach(model.groups, id: \.self) { g in
                     let f = model.count("fail", in: g), w = model.count("warn", in: g), n = model.count("not_checked", in: g)
-                    // Chỉ có số tham khảo thì không được gọi là "Đạt".
+                    // Chỉ có số tham khảo thì không được gọi là L("Pass").
                     let status = f > 0 ? "fail" : w > 0 ? "warn" : n > 0 ? "not_checked" : model.count("pass", in: g) > 0 ? "pass" : model.count("info", in: g) > 0 ? "info" : "na"
-                    let summary = [f > 0 ? "\(f) lỗi" : "", w > 0 ? "\(w) cảnh báo" : "", n > 0 ? "\(n) chưa kiểm" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let summary = [f > 0 ? L("Failed: {0}", f) : "", w > 0 ? L("Warnings: {0}", w) : "", n > 0 ? L("Not checked: {0}", n) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
                     Button { model.section = g } label: {
                         HStack(spacing: 10) {
                             Image(systemName: Look.of(status).symbol).foregroundColor(Look.of(status).color).frame(width: 18)
                             Text(Model.groupName(g))
                             Spacer()
-                            Text(!summary.isEmpty ? summary : status == "na" ? "Không áp dụng" : status == "info" ? "Tham khảo" : "Đạt").foregroundColor(.secondary)
+                            Text(!summary.isEmpty ? summary : status == "na" ? L("Not applicable") : status == "info" ? L("Reference only") : L("Passed")).foregroundColor(.secondary)
                             Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -331,22 +344,22 @@ struct LoadCard: View {
     @State private var minutes = 10
     var body: some View {
         Card {
-            Text("Bài tải nặng: CPU, GPU, RAM, tốc độ ổ").font(.headline)
-            Text("Cắm sạc trước khi chạy. Máy sẽ nóng và quạt chạy to (máy có quạt).").foregroundColor(.secondary)
+            Text(L("Stress test: CPU, GPU, memory, drive speed")).font(.headline)
+            Text(L("Plug in the charger first. The Mac will get hot and fans (if any) will be loud.")).foregroundColor(.secondary)
             HStack {
-                Picker("Thời gian", selection: $minutes) {
-                    ForEach([1, 5, 10, 20], id: \.self) { Text("\($0) phút").tag($0) }
+                Picker(L("Duration"), selection: $minutes) {
+                    ForEach([1, 5, 10, 20], id: \.self) { Text(L("{0} min", $0)).tag($0) }
                 }
                 .pickerStyle(.segmented).frame(width: 340)
                 Spacer()
                 if model.busy {
-                    Button { model.send("cancel") } label: { Label("Dừng", systemImage: "stop.fill") }
+                    Button { model.send("cancel") } label: { Label(L("Stop"), systemImage: "stop.fill") }
                 } else {
-                    Button { model.send("load", ["minutes": minutes]) } label: { Label("Chạy bài tải", systemImage: "play.fill") }
+                    Button { model.send("load", ["minutes": minutes]) } label: { Label(L("Run test"), systemImage: "play.fill") }
                 }
             }
             if model.busy { ProgressView().progressViewStyle(.linear) }
-            if !model.log.isEmpty { Text(model.log).font(.callout.monospacedDigit()) }
+            if !model.log.isEmpty { Text(R(model.log)).font(.callout.monospacedDigit()) }
         }
     }
 }
@@ -367,7 +380,7 @@ struct GroupView: View {
                 }
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(10)
-                Text("* Mục bắt buộc: còn chưa kiểm thì không được kết luận \(model.report.newMac == true ? "NHẬN MÁY" : "MUA ĐƯỢC").").font(.caption).foregroundColor(.secondary)
+                Text(L("* Required item: while one is not checked, the result cannot be \"{0}\". \"Not checked\" does not mean passed.", model.report.newMac == true ? L("ACCEPT THE MAC") : L("OK TO BUY"))).font(.caption).foregroundColor(.secondary)
             }
             .padding(20)
         }
@@ -403,26 +416,26 @@ struct ItemRow: View {
         if item.status != "na" && (item.manual || item.status != "not_checked") {
             HStack(spacing: 6) {
                 if TestSheet.tests.contains(item.id) || item.id.hasPrefix("port_") {
-                    Button("Thử") { model.test = item }
+                    Button(L("Test")) { model.test = item }
                 }
                 if let what = ["coverage": "coverage", "parts": "about", "icloud": "account", "erase": "erase", "touchid": "touchid"][item.id] {
-                    Button("Mở") { model.send("open", ["what": what]) }
+                    Button(L("Open")) { model.send("open", ["what": what]) }
                 }
                 if item.manual {
-                    Menu("Chấm") {
-                        Button("Đạt") { model.mark(item.id, "pass") }
-                        Button("Cảnh báo") { model.mark(item.id, "warn") }
-                        Button("Lỗi") { model.mark(item.id, "fail") }
+                    Menu(L("Rate")) {
+                        Button(L("Pass")) { model.mark(item.id, "pass") }
+                        Button(L("Warning")) { model.mark(item.id, "warn") }
+                        Button(L("Fail")) { model.mark(item.id, "fail") }
                         if !item.critical {
-                            Button("Máy không có bộ phận này") { model.mark(item.id, "na") }
+                            Button(L("This Mac does not have it")) { model.mark(item.id, "na") }
                         }
-                        Button("Bỏ chấm") { model.mark(item.id, "not_checked") }
+                        Button(L("Clear rating")) { model.mark(item.id, "not_checked") }
                     }
                     .frame(width: 84)
                 }
             }
-        } else if item.status == "na" && item.value.hasPrefix("người kiểm") {
-            Button("Bỏ chấm") { model.mark(item.id, "not_checked") }
+        } else if item.status == "na" && item.byHand {
+            Button(L("Clear rating")) { model.mark(item.id, "not_checked") }
         }
     }
 }

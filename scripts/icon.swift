@@ -1,4 +1,4 @@
-// Vẽ biểu tượng app (chạy: swift scripts/icon.swift), tạo assets/AppIcon.icns.
+// Draws the app icon (run: swift scripts/icon.swift), producing assets/AppIcon.icns.
 import AppKit
 
 let set = URL(fileURLWithPath: "assets/AppIcon.iconset")
@@ -15,14 +15,14 @@ func draw(_ px: Int) -> Data {
     let tile = r(100, 100, 824, 824, 186)
     NSGradient(starting: NSColor(srgbRed: 0.05, green: 0.33, blue: 0.78, alpha: 1),
                ending: NSColor(srgbRed: 0.24, green: 0.66, blue: 0.98, alpha: 1))!.draw(in: tile, angle: 90)
-    // Máy tính xách tay
+    // Laptop
     NSColor.white.setFill()
     r(232, 390, 560, 370, 34).fill()
     NSColor(srgbRed: 0.07, green: 0.20, blue: 0.42, alpha: 1).setFill()
     r(260, 418, 504, 314, 14).fill()
     NSColor.white.setFill()
     r(170, 318, 684, 52, 26).fill()
-    // Dấu kiểm
+    // Check mark
     let tick = NSBezierPath()
     tick.move(to: NSPoint(x: 392 * s, y: 572 * s))
     tick.line(to: NSPoint(x: 478 * s, y: 492 * s))

@@ -34,6 +34,33 @@ pub const ENABLED: &[&str] = &["Enabled", "Disabled"];
 pub const NO_YES: &[&str] = &["No", "Yes"];
 pub const BATTERY: &[&str] = &["Good", "Normal", "Fair", "Replace Soon", "Poor", "Check Battery", "Replace Now", "Service Battery", "Service Recommended"];
 
+/// A value macOS reports (normalized to English above), in the user's language. Anything else is shown as is.
+pub fn word(x: &str) -> String {
+    const WORDS: [&str; 20] = [
+        crate::k!("Full Security"),
+        crate::k!("Medium Security"),
+        crate::k!("Reduced Security"),
+        crate::k!("Permissive Security"),
+        crate::k!("No Security"),
+        crate::k!("Enabled"),
+        crate::k!("Disabled"),
+        crate::k!("No"),
+        crate::k!("Yes"),
+        crate::k!("Good"),
+        crate::k!("Normal"),
+        crate::k!("Fair"),
+        crate::k!("Replace Soon"),
+        crate::k!("Poor"),
+        crate::k!("Check Battery"),
+        crate::k!("Replace Now"),
+        crate::k!("Service Battery"),
+        crate::k!("Service Recommended"),
+        crate::k!("Verified"),
+        crate::k!("Failing"),
+    ];
+    WORDS.iter().find(|w| **w == x.trim()).map_or_else(|| x.to_string(), |w| crate::i18n::t(w))
+}
+
 pub fn ibridge(v: &mut Value) {
     apply_ibridge(v, &tables("SPiBridgeReporter"));
 }
@@ -55,6 +82,51 @@ pub fn power(list: &mut [Value]) {
 fn apply_power(list: &mut [Value], t: &Tables) {
     for b in list.iter_mut() {
         fix(b.get_mut("sppower_battery_health_info").and_then(|h| h.get_mut("sppower_battery_health")), BATTERY, t);
+    }
+}
+
+/// "04/12/2026 (25 ngày trước)" -> "2026-12-04": only the date survives, without the Vietnamese words.
+fn iso_date(s: &str) -> String {
+    let date = s.split_whitespace().next().unwrap_or_default();
+    match date.split('/').collect::<Vec<_>>()[..] {
+        [d, m, y] => format!("{y}-{m}-{d}"),
+        _ => date.to_string(),
+    }
+}
+
+/// Hand-test results v0.3 stored as fixed sentences. Results with numbers or device names stay as recorded.
+const HAND_RESULTS: [(&str, &str); 5] = [
+    ("Đã xem đủ 6 màu", crate::k!("Viewed all 6 colors")),
+    ("Thoát giữa chừng", crate::k!("Exited early")),
+    ("Đã ghi và phát lại", crate::k!("Recorded and played back")),
+    ("Touch ID nhận vân tay", crate::k!("Touch ID read the fingerprint")),
+    ("Không nhận hoặc đã hủy", crate::k!("Not recognized, or cancelled")),
+];
+
+/// Reads a state saved by v0.3 and older, which stored finished Vietnamese sentences.
+pub fn legacy_items(items: &mut [crate::model::Item]) {
+    const EARLIER_RUN: &str = "(lần chạy trước) ";
+    const PREVIOUS: &str = " Lần kiểm trước: ";
+    const BY_HAND: &str = "người kiểm xác nhận máy không có";
+    // Notes of the load tests hold measurements; other notes are instructions and get rewritten.
+    const MEASURED: [&str; 5] = ["cpu", "gpu", "fan", "memory", "speed"];
+    for i in items {
+        if let Some(rest) = i.note.strip_prefix(EARLIER_RUN) {
+            (i.old, i.note) = (true, rest.to_string());
+        }
+        if i.id == "x_erase" {
+            i.prev = iso_date(i.note.split(PREVIOUS).nth(1).unwrap_or_default());
+            i.value = iso_date(&i.value);
+        }
+        if i.value == BY_HAND {
+            i.value = crate::i18n::t(crate::session::BY_HAND_NA);
+        }
+        if let Some((_, key)) = HAND_RESULTS.iter().find(|(old, _)| *old == i.value) {
+            i.value = crate::i18n::t(key);
+        }
+        if !MEASURED.contains(&i.id.as_str()) {
+            i.note = String::new();
+        }
     }
 }
 

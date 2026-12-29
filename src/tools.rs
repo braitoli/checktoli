@@ -1,6 +1,8 @@
 //! Gói công cụ: đọc định nghĩa trong `packs/*.json`, kiểm từng công cụ và cài cái còn thiếu.
 //! Không bao giờ cài lại cái đang lành, và chỉ báo "đã cài" sau khi kiểm lại thấy thật.
+use crate::i18n;
 use crate::sys;
+use crate::{k, tr};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -95,7 +97,7 @@ pub struct Installer {
 }
 
 pub fn log_path() -> PathBuf {
-    home().join("Library/Logs/KiemTraMac/install.log")
+    home().join("Library/Logs/Checktoli/install.log")
 }
 
 /// Chỉ đọc định nghĩa gói nằm trong app (chúng quyết định lệnh nào được chạy).
@@ -164,15 +166,15 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
     let version = get("CFBundleShortVersionString");
     let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why };
     if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
-        return broken("thiếu file chạy trong app".into());
+        return broken(i18n::t("the app is missing its executable"));
     }
     if !seal_intact(app) {
-        return broken("chữ ký hỏng: app thiếu hoặc bị sửa file".into());
+        return broken(i18n::t("broken signature: files in the app are missing or changed"));
     }
     if let Some(want) = team {
         let got = team_of(app).unwrap_or_default();
         if got != want {
-            return broken(format!("chữ ký không đúng nhà phát hành ({got})"));
+            return broken(tr!("signature is not from the expected publisher ({0})", got));
         }
     }
     Check { state: State::Installed, version, detail: app.display().to_string() }
@@ -187,7 +189,7 @@ pub fn check(t: &Tool) -> Check {
         let bin = app.join(inside).display().to_string();
         return match sys::run_with(&bin, &["--version"], 30, Some(&path_env())) {
             Some(o) if o.ok => found,
-            _ => Check { state: State::Broken, detail: format!("lệnh {inside} trong app không chạy được"), ..found },
+            _ => Check { state: State::Broken, detail: tr!("command {0} inside the app does not run", inside), ..found },
         };
     }
     let Some(cli) = &t.cli else { return missing };
@@ -209,7 +211,7 @@ fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
     for probe in probes {
         let mut words = probe.split_whitespace();
         let name = words.next().unwrap_or_default();
-        let Some(bin) = find_in(dirs, name) else { return broken(format!("thiếu lệnh {name}")) };
+        let Some(bin) = find_in(dirs, name) else { return broken(tr!("missing command {0}", name)) };
         let args: Vec<&str> = words.collect();
         match sys::run_with(&bin.display().to_string(), &args, 60, Some(&path)) {
             Some(o) if o.ok => {
@@ -217,7 +219,7 @@ fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
                 // Số trơ trọi (npm in "11.6.0") thì ghi thêm tên lệnh cho dễ đọc.
                 versions.push(if probes.len() > 1 && line.starts_with(|c: char| c.is_ascii_digit() || c == 'v') { format!("{name} {line}") } else { line.to_string() });
             }
-            _ => return broken(format!("{} {} không chạy được", bin.display(), args.join(" "))),
+            _ => return broken(tr!("{0} {1} does not run", bin.display(), args.join(" "))),
         }
     }
     Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string() }
@@ -259,12 +261,12 @@ fn ensure_shellenv(profile: &Path, prefix: &Path) -> std::io::Result<()> {
 /// Để `docker compose` thấy plugin của Homebrew: thêm thư mục vào `cliPluginsExtraDirs`, giữ nguyên khóa khác.
 fn add_plugin_dir(config: &Path, dir: &str) -> Result<(), String> {
     let mut json: serde_json::Value = match fs::read(config) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} không phải JSON hợp lệ: {e}", config.display()))?,
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| tr!("{0} is not valid JSON: {1}", config.display(), e))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
         Err(e) => return Err(e.to_string()),
     };
-    let dirs = json.as_object_mut().ok_or("cấu hình docker không phải đối tượng JSON")?.entry("cliPluginsExtraDirs").or_insert_with(|| serde_json::json!([]));
-    let list = dirs.as_array_mut().ok_or("cliPluginsExtraDirs không phải danh sách")?;
+    let dirs = json.as_object_mut().ok_or_else(|| i18n::t("the docker config is not a JSON object"))?.entry("cliPluginsExtraDirs").or_insert_with(|| serde_json::json!([]));
+    let list = dirs.as_array_mut().ok_or_else(|| tr!("{0} is not a list", "cliPluginsExtraDirs"))?;
     if list.iter().any(|d| d == dir) {
         return Ok(());
     }
@@ -279,7 +281,7 @@ fn brew_prefix() -> Option<PathBuf> {
 }
 
 /// sudo không có Terminal nên hỏi mật khẩu bằng hộp thoại. Mật khẩu đi thẳng tới sudo, app không giữ.
-const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'display dialog \"Kiểm tra Mac cần mật khẩu quản trị của máy để cài Homebrew.\" default answer \"\" with hidden answer with icon caution' -e 'text returned of result'\n";
+const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'on run argv' -e 'display dialog (item 1 of argv) default answer \"\" with hidden answer with icon caution' -e 'text returned of result' -e 'end run' \"$CHECKTOLI_PROMPT\"\n";
 
 fn safe_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c))
@@ -289,7 +291,7 @@ fn safe_name(name: &str) -> bool {
 pub fn check_all(tools: &[Tool]) -> Vec<Check> {
     std::thread::scope(|s| {
         let jobs: Vec<_> = tools.iter().map(|t| s.spawn(move || check(t))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: "lỗi khi kiểm".into() })).collect()
+        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: i18n::t("the check itself failed") })).collect()
     })
 }
 
@@ -315,14 +317,14 @@ fn fits_this_mac(app: &Path, os_major: u32) -> Result<(), String> {
     let get = |k: &str| info.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_string();
     if let Some(min) = get("LSMinimumSystemVersion").split('.').next().and_then(|v| v.parse::<u32>().ok()) {
         if os_major > 0 && min > os_major {
-            return Err(format!("app cần macOS {min} trở lên, máy đang chạy macOS {os_major}"));
+            return Err(tr!("the app needs macOS {0} or later, this Mac runs macOS {1}", min, os_major));
         }
     }
     if cfg!(target_arch = "x86_64") {
         let exe = executable(app, &get("CFBundleExecutable")).display().to_string();
         let archs = sys::stdout("/usr/bin/lipo", &["-archs", &exe], 30).unwrap_or_default();
         if !archs.is_empty() && !archs.contains("x86_64") {
-            return Err("app này chỉ có bản cho Apple Silicon, không chạy được trên Mac Intel".into());
+            return Err(i18n::t("this app is Apple Silicon only and does not run on Intel Macs"));
         }
     }
     Ok(())
@@ -347,7 +349,7 @@ fn appcast_url(xml: &str) -> Option<String> {
 fn cask_source(json: &serde_json::Value, intel: bool, os_major: u32) -> Result<(String, Option<String>), String> {
     if let Some(min) = json["depends_on"]["macos"][">="][0].as_str().and_then(|v| v.split('.').next()?.parse::<u32>().ok()) {
         if os_major < min {
-            return Err(format!("cần macOS {min} trở lên"));
+            return Err(tr!("needs macOS {0} or later", min));
         }
     }
     // Mục gốc là bản Apple Silicon mới nhất. `variations` có khóa theo đời macOS: "sonoma" (Intel), "arm64_sonoma".
@@ -358,7 +360,7 @@ fn cask_source(json: &serde_json::Value, intel: bool, os_major: u32) -> Result<(
     // Intel trên đời macOS không có mục riêng: lấy bản Intel của đời mới nhất, không lấy bản gốc (arm64).
     let variant = usable(os_major).or_else(|| if intel { [27, 26, 15, 14, 13, 12].into_iter().find_map(usable) } else { None });
     let src = variant.unwrap_or(json);
-    let url = src["url"].as_str().ok_or("danh mục không có địa chỉ tải")?.to_string();
+    let url = src["url"].as_str().ok_or_else(|| i18n::t("the catalog has no download address"))?.to_string();
     Ok((url, src["sha256"].as_str().filter(|s| *s != "no_check").map(String::from)))
 }
 
@@ -375,7 +377,7 @@ impl Installer {
         let Some(path) = &self.log else { return };
         let _ = path.parent().map(fs::create_dir_all);
         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = std::io::Write::write_all(&mut f, format!("[{}] {text}\n", sys::now()).as_bytes());
+            let _ = std::io::Write::write_all(&mut f, format!("[{}] {}\n", sys::now(), i18n::render(text, "en")).as_bytes());
         }
     }
 
@@ -399,14 +401,14 @@ impl Installer {
                 Ok(Some(s)) => {
                     let full = String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()).replace('\r', "\n");
                     let lines: Vec<&str> = full.lines().collect();
-                    self.note(&format!("{id}: đầu ra của \"{what}\":\n{}", lines[lines.len().saturating_sub(100)..].join("\n")));
-                    return Err(format!("{what} lỗi ({s}): {}", tail()));
+                    self.note(&format!("{id}: output of \"{what}\":\n{}", lines[lines.len().saturating_sub(100)..].join("\n")));
+                    return Err(tr!("{0} failed ({1}): {2}", what, s, tail()));
                 }
                 Ok(None) if Instant::now() < end && !self.cancel.load(Relaxed) => {}
                 _ => {
                     unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
                     let _ = child.wait();
-                    return Err(format!("{what}: {}", if self.cancel.load(Relaxed) { "đã dừng" } else { "quá giờ" }));
+                    return Err(format!("{what}: {}", i18n::t(if self.cancel.load(Relaxed) { k!("stopped") } else { k!("timed out") })));
                 }
             }
             let progress = match watch.and_then(|f| f.metadata().ok()) {
@@ -420,22 +422,22 @@ impl Installer {
 
     fn download(&self, id: &str, url: &str, to: &Path, work: &Path) -> Result<(), String> {
         if !url.starts_with("https://") {
-            return Err(format!("địa chỉ tải không phải HTTPS: {url}"));
+            return Err(tr!("the download address is not HTTPS: {0}", url));
         }
         let mut c = Command::new("/usr/bin/curl");
         c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "20", "-o"]).arg(to).arg(url);
-        self.exec(id, "Đang tải", c, work, 3600, Some(to))
+        self.exec(id, &i18n::t("Downloading"), c, work, 3600, Some(to))
     }
 
     /// Tải DMG/ZIP, kiểm mã và chữ ký rồi mới chép vào /Applications.
     fn install_app(&self, t: &Tool, url: &str, sha: Option<&str>, os_major: u32, work: &Path) -> Result<(), String> {
-        let app = t.app.as_deref().ok_or("định nghĩa gói thiếu tên app")?;
+        let app = t.app.as_deref().ok_or_else(|| i18n::t("the pack definition has no app name"))?;
         let file = work.join("download");
         self.download(&t.id, url, &file, work)?;
         if let Some(want) = sha {
             let got = sys::stdout("/usr/bin/shasum", &["-a", "256", &file.display().to_string()], 600).unwrap_or_default();
             if got.split_whitespace().next() != Some(want) {
-                return Err("sha256 của file tải về không khớp".into());
+                return Err(i18n::t("the downloaded file's sha256 does not match"));
             }
         }
         let mount = work.join("mnt");
@@ -446,13 +448,13 @@ impl Installer {
         let root = if zip {
             let mut c = Command::new("/usr/bin/ditto");
             c.args(["-x", "-k"]).arg(&file).arg(&out);
-            self.exec(&t.id, "Đang giải nén", c, work, 900, None)?;
+            self.exec(&t.id, &i18n::t("Unzipping"), c, work, 900, None)?;
             out
         } else {
             // `yes` qua được DMG có màn hình đồng ý điều khoản.
             let mut c = Command::new("/bin/sh");
             c.args(["-c", "/usr/bin/yes | PAGER=/bin/cat /usr/bin/hdiutil attach -nobrowse -readonly -mountpoint \"$1\" \"$0\""]).arg(&file).arg(&mount);
-            self.exec(&t.id, "Đang mở DMG", c, work, 900, None)?;
+            self.exec(&t.id, &i18n::t("Opening the DMG"), c, work, 900, None)?;
             mount.clone()
         };
         let result = self.place(t, &root.join(app), app, os_major, work);
@@ -464,37 +466,37 @@ impl Installer {
 
     fn place(&self, t: &Tool, source: &Path, app: &str, os_major: u32, work: &Path) -> Result<(), String> {
         if !source.is_dir() {
-            return Err(format!("file tải về không chứa {app}"));
+            return Err(tr!("the download does not contain {0}", app));
         }
         let dir = PathBuf::from("/Applications");
         // Chép vào thư mục ẩn nhưng giữ nguyên tên app: đổi tên bundle làm `codesign` báo Muse "not signed at all".
-        let staging = dir.join(format!(".kiemtramac-{}", std::process::id()));
+        let staging = dir.join(format!(".checktoli-{}", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
-        fs::create_dir_all(&staging).map_err(|e| format!("không ghi được vào /Applications: {e}"))?;
+        fs::create_dir_all(&staging).map_err(|e| tr!("cannot write to /Applications: {0}", e))?;
         let staged = staging.join(app);
         let mut c = Command::new("/usr/bin/ditto");
         c.arg(source).arg(&staged);
-        let done = self.exec(&t.id, "Đang chép vào Applications", c, work, 900, None).and_then(|()| {
-            self.set(&t.id, "running", "Đang kiểm chữ ký…");
+        let done = self.exec(&t.id, &i18n::t("Copying to Applications"), c, work, 900, None).and_then(|()| {
+            self.set(&t.id, "running", i18n::t("Checking the signature…"));
             fits_this_mac(&staged, os_major)?;
             // Không dùng `--strict`: nó loại cả app đã công chứng chỉ vì còn thuộc tính Finder trong DMG (ego lite).
             if !ran_ok("/usr/bin/codesign", &["--verify", "--deep"], &staged) {
-                return Err("chữ ký của app không hợp lệ".into());
+                return Err(i18n::t("the app's signature is not valid"));
             }
             if !ran_ok("/usr/sbin/spctl", &["--assess", "--type", "execute"], &staged) {
-                return Err("Gatekeeper từ chối app này (chưa được Apple công chứng)".into());
+                return Err(i18n::t("Gatekeeper rejected this app (not notarized by Apple)"));
             }
             let got = team_of(&staged).unwrap_or_default();
             if t.team.as_deref().is_some_and(|w| w != got) {
-                return Err(format!("chữ ký không đúng nhà phát hành ({got})"));
+                return Err(tr!("signature is not from the expected publisher ({0})", got));
             }
             let dest = dir.join(app);
             if dest.exists() {
                 // Chỉ tới đây khi bản cũ bị lỗi: chuyển vào Thùng rác để lấy lại được.
                 let old = home().join(".Trash").join(format!("{}-{app}", std::process::id()));
-                fs::rename(&dest, old).map_err(|e| format!("không chuyển được bản cũ vào Thùng rác: {e}"))?;
+                fs::rename(&dest, old).map_err(|e| tr!("cannot move the old copy to the Trash: {0}", e))?;
             }
-            fs::rename(&staged, &dest).map_err(|e| format!("không ghi được vào /Applications: {e}"))
+            fs::rename(&staged, &dest).map_err(|e| tr!("cannot write to /Applications: {0}", e))
         });
         let _ = fs::remove_dir_all(&staging);
         done
@@ -505,11 +507,11 @@ impl Installer {
         match &t.install {
             Install::Cask { token } => {
                 if !token.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c)) {
-                    return Err("tên cask không hợp lệ".into());
+                    return Err(i18n::t("invalid cask name"));
                 }
                 let file = work.join("cask.json");
                 self.download(&t.id, &format!("https://formulae.brew.sh/api/cask/{token}.json"), &file, work)?;
-                let json = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("không đọc được danh mục tải")?;
+                let json = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| i18n::t("could not read the download catalog"))?;
                 let (url, sha) = cask_source(&json, intel, os_major)?;
                 self.install_app(t, &url, sha.as_deref(), os_major, work)?;
             }
@@ -517,7 +519,7 @@ impl Installer {
             Install::Sparkle { feed } => {
                 let file = work.join("appcast.xml");
                 self.download(&t.id, feed, &file, work)?;
-                let url = appcast_url(&fs::read_to_string(&file).unwrap_or_default()).ok_or("nguồn cập nhật không có file tải")?;
+                let url = appcast_url(&fs::read_to_string(&file).unwrap_or_default()).ok_or_else(|| i18n::t("the update feed has no download"))?;
                 self.install_app(t, &url, None, os_major, work)?;
             }
             Install::Script { url, args } => {
@@ -525,19 +527,19 @@ impl Installer {
                 self.download(&t.id, url, &file, work)?;
                 let mut c = Command::new("/bin/bash");
                 c.arg(&file).args(args).current_dir(work);
-                self.exec(&t.id, "Đang cài", c, work, 1800, None)?;
+                self.exec(&t.id, &i18n::t("Installing"), c, work, 1800, None)?;
             }
             Install::AppStore { .. } => {}
             Install::Homebrew { url } => self.install_homebrew(t, url, work)?,
             Install::Brew { formulae } => self.install_brew(t, formulae, work)?,
             Install::Npm { package } => {
                 if !safe_name(package) {
-                    return Err("tên gói npm không hợp lệ".into());
+                    return Err(i18n::t("invalid npm package name"));
                 }
-                let npm = find_in(&bin_dirs(), "npm").ok_or("cần cài Node.js trước")?;
+                let npm = find_in(&bin_dirs(), "npm").ok_or_else(|| tr!("install {0} first", "Node.js"))?;
                 let mut c = Command::new(npm);
                 c.args(["install", "-g", package]).current_dir(work);
-                self.exec(&t.id, "Đang cài bằng npm", c, work, 1800, None)?;
+                self.exec(&t.id, &i18n::t("Installing with npm"), c, work, 1800, None)?;
             }
         }
         if let (true, Some(app), Some(inside)) = (t.link, &t.app, &t.app_cli) {
@@ -548,7 +550,7 @@ impl Installer {
 
     fn install_homebrew(&self, t: &Tool, url: &str, work: &Path) -> Result<(), String> {
         if cfg!(target_arch = "x86_64") {
-            return Err("Homebrew không còn hỗ trợ cài mới trên Mac Intel".into());
+            return Err(i18n::t("Homebrew no longer supports new installs on Intel Macs"));
         }
         let file = work.join("install.sh");
         self.download(&t.id, url, &file, work)?;
@@ -561,11 +563,12 @@ impl Installer {
             }
         };
         let mut c = Command::new("/bin/bash");
-        c.arg(&file).current_dir(work).env("NONINTERACTIVE", "1").env("SUDO_ASKPASS", askpass);
+        c.arg(&file).current_dir(work).env("NONINTERACTIVE", "1").env("SUDO_ASKPASS", askpass)
+            .env("CHECKTOLI_PROMPT", i18n::render(&i18n::t("Checktoli needs this Mac's administrator password to install Homebrew."), i18n::lang()));
         // Máy mới còn phải tải Command Line Tools nên cho nhiều thời gian.
-        self.exec(&t.id, "Đang cài Homebrew (có thể hỏi mật khẩu máy)", c, work, 7200, None).map_err(|e| {
+        self.exec(&t.id, &i18n::t("Installing Homebrew (may ask for the Mac password)"), c, work, 7200, None).map_err(|e| {
             if e.contains("Need sudo access") {
-                "Cần tài khoản quản trị và đúng mật khẩu máy (hộp thoại bị hủy, sai mật khẩu hoặc tài khoản không phải admin)".into()
+                i18n::t("An administrator account and the right password are needed (dialog cancelled, wrong password, or not an admin account)")
             } else {
                 e
             }
@@ -574,18 +577,18 @@ impl Installer {
 
     fn install_brew(&self, t: &Tool, formulae: &[String], work: &Path) -> Result<(), String> {
         if !formulae.iter().all(|f| safe_name(f)) {
-            return Err("tên formula không hợp lệ".into());
+            return Err(i18n::t("invalid formula name"));
         }
         let dirs = bin_dirs();
-        let brew = find_in(&dirs, "brew").ok_or("cần cài Homebrew trước")?;
+        let brew = find_in(&dirs, "brew").ok_or_else(|| tr!("install {0} first", "Homebrew"))?;
         // Chỉ cài cái còn thiếu để không đụng tới bản đang dùng (vd docker của Docker Desktop).
         let missing: Vec<&String> = formulae.iter().filter(|f| find_in(&dirs, f).is_none()).collect();
         let (verb, list) = if missing.is_empty() { ("reinstall", formulae.iter().collect()) } else { ("install", missing) };
         let mut c = Command::new(brew);
         c.arg(verb).args(list).current_dir(work).env("HOMEBREW_NO_ASK", "1").env("HOMEBREW_NO_ENV_HINTS", "1");
-        self.exec(&t.id, "Đang cài bằng Homebrew", c, work, 3600, None)?;
+        self.exec(&t.id, &i18n::t("Installing with Homebrew"), c, work, 3600, None)?;
         if formulae.iter().any(|f| f == "docker-compose") {
-            let prefix = brew_prefix().ok_or("không tìm thấy Homebrew")?;
+            let prefix = brew_prefix().ok_or_else(|| i18n::t("Homebrew not found"))?;
             add_plugin_dir(&home().join(".docker/config.json"), &prefix.join("lib/docker/cli-plugins").display().to_string())?;
         }
         Ok(())
@@ -595,7 +598,7 @@ impl Installer {
     fn after_present(&self, t: &Tool) {
         if let (Install::Homebrew { .. }, Some(prefix)) = (&t.install, brew_prefix()) {
             if let Err(e) = ensure_shellenv(&home().join(".zprofile"), &prefix) {
-                self.note(&format!("{}: không ghi được ~/.zprofile: {e}", t.id));
+                self.note(&format!("{}: could not write ~/.zprofile: {e}", t.id));
             }
         }
     }
@@ -603,36 +606,36 @@ impl Installer {
     /// Cài lần lượt. Một mục hỏng không chặn các mục sau. `checked` báo ngay trạng thái mới của từng mục.
     pub fn run(&self, tools: &[Tool], os_major: u32, checked: &dyn Fn(&Tool, Check)) {
         for t in tools {
-            self.set(&t.id, "queued", "Đang chờ");
+            self.set(&t.id, "queued", i18n::t("Waiting"));
         }
         for t in tools {
             if self.cancel.load(Relaxed) {
-                self.set(&t.id, "skipped", "Đã dừng");
+                self.set(&t.id, "skipped", i18n::t("Stopped"));
                 continue;
             }
-            self.set(&t.id, "running", "Đang kiểm…");
+            self.set(&t.id, "running", i18n::t("Checking…"));
             if check(t).state == State::Installed {
                 self.after_present(t);
-                self.set(&t.id, "skipped", "Đã cài — bỏ qua");
+                self.set(&t.id, "skipped", i18n::t("Already installed, skipped"));
                 continue;
             }
             if let Some(need) = tools.iter().find(|x| t.requires.contains(&x.id) && check(x).state != State::Installed) {
-                self.set(&t.id, "failed", format!("Chưa cài được: cần {} trước", need.name));
+                self.set(&t.id, "failed", tr!("Not installed: {0} is needed first", need.name));
                 continue;
             }
             if let Install::AppStore { id } = &t.install {
                 let msg = match app_store_signed_in() {
-                    "no" => "Cần đăng nhập Apple ID trong App Store, rồi bấm nút App Store ở dòng này.".to_string(),
+                    "no" => i18n::t("Sign in to the App Store with an Apple ID, then use the App Store button on this row."),
                     state => {
                         let opened = open_app_store(id);
-                        let hint = if state == "unknown" { " Nếu chưa đăng nhập Apple ID thì đăng nhập trong App Store trước." } else { "" };
-                        if opened { format!("Đã mở App Store: bấm Nhận/Mua rồi bấm Kiểm lại.{hint}") } else { format!("Không mở được App Store.{hint}") }
+                        let hint = if state == "unknown" { format!(" {}", i18n::t("If you are not signed in with an Apple ID, sign in to the App Store first.")) } else { String::new() };
+                        format!("{}{hint}", i18n::t(if opened { k!("Opened the App Store: choose Get/Buy, then Check again.") } else { k!("Could not open the App Store.") }))
                     }
                 };
                 self.set(&t.id, "manual", msg);
                 continue;
             }
-            let work = std::env::temp_dir().join(format!("kiemtramac-cai-{}-{}", std::process::id(), t.id));
+            let work = std::env::temp_dir().join(format!("checktoli-install-{}-{}", std::process::id(), t.id));
             let _ = fs::remove_dir_all(&work);
             let result = fs::create_dir_all(&work).map_err(|e| e.to_string()).and_then(|()| self.install_one(t, os_major, &work));
             // Không xóa nếu DMG còn gắn, tránh đụng vào ổ đang mở.
@@ -646,10 +649,10 @@ impl Installer {
             checked(t, after.clone());
             match (result, after.state) {
                 (Ok(()), State::Installed) => {
-                    let todo = t.note.as_deref().map(|n| format!(". {n}")).unwrap_or_default();
-                    self.set(&t.id, "done", format!("Đã cài {}{todo}", after.version));
+                    let todo = t.note.as_deref().map(|n| format!(". {}", i18n::t(n))).unwrap_or_default();
+                    self.set(&t.id, "done", format!("{}{todo}", tr!("Installed {0}", after.version)));
                 }
-                (Ok(()), _) => self.set(&t.id, "failed", format!("Bộ cài báo xong nhưng kiểm lại không đạt. {}", after.detail)),
+                (Ok(()), _) => self.set(&t.id, "failed", tr!("The installer finished but the check still fails. {0}", after.detail)),
                 (Err(e), _) => self.set(&t.id, "failed", e),
             }
         }
@@ -829,7 +832,7 @@ mod tests {
         let e = i.exec("x", "Thử", sh("echo vo-roi; exit 3"), &work, 10, None).unwrap_err();
         assert!(e.contains("vo-roi"), "{e}");
         i.cancel.store(true, Relaxed);
-        assert!(i.exec("x", "Thử", sh("sleep 30"), &work, 60, None).unwrap_err().contains("đã dừng"));
+        assert!(i.exec("x", "Thử", sh("sleep 30"), &work, 60, None).unwrap_err().contains(&crate::i18n::t("stopped")));
         fs::remove_dir_all(work).unwrap();
     }
 }

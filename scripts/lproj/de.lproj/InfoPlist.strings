@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "Zeigt das Livebild, um die Kamera zu testen. Nichts wird gespeichert oder gesendet.";
+"NSMicrophoneUsageDescription" = "Nimmt 3 Sekunden auf, um das Mikrofon zu testen. Nichts wird gespeichert oder gesendet.";
+"NSFaceIDUsageDescription" = "Testet den Touch-ID-Sensor.";

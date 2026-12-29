@@ -1,24 +1,24 @@
-<!doctype html><html lang="vi"><meta charset="utf-8"><title>Hướng dẫn KiemTraMac</title>
+<!doctype html><html lang="vi"><meta charset="utf-8"><title>Hướng dẫn Checktoli</title>
 <style>body{font:14px/1.55 -apple-system,sans-serif;max-width:760px;margin:24px auto;padding:0 16px}h2{margin-top:22px}code{background:#f0f2f4;padding:1px 4px;border-radius:4px}</style>
-<h1>KiemTraMac — kiểm Mac cũ (Apple Silicon và Intel, macOS 12 trở lên)</h1>
+<h1>Checktoli — kiểm Mac cũ (Apple Silicon và Intel, macOS 12 trở lên)</h1>
 
 <h2>1. Chuẩn bị ở nhà</h2>
 <ol>
-<li>Dùng <b>DMG</b>: mở DMG, kéo <code>KiemTraMac.app</code> và <code>HUONG-DAN.html</code> vào một thư mục <b>KiemTraMac</b> trên USB. Dùng <b>zip</b>: giải nén, chép cả thư mục <b>KiemTraMac</b> vào USB.</li>
-<li>Trên máy của mình, mở Terminal và chạy <code>xattr -cr /Volumes/TÊN-USB/KiemTraMac</code> để máy người bán không chặn app (app chưa được Apple công chứng). USB exFAT có thể in vài dòng "Operation not permitted" cho file <code>._*</code>: bỏ qua được.</li>
-<li>Muốn chạy thẳng từ DMG: chép file <code>.dmg</code> vào USB rồi chạy <code>xattr -c /Volumes/TÊN-USB/*.dmg</code>. DMG chỉ đọc nên báo cáo được ghi vào thư mục <code>BaoCao</code> cạnh file <code>.dmg</code> trên USB; không thấy USB thì ghi ra Desktop.</li>
+<li>Dùng <b>DMG</b>: mở DMG, kéo <code>Checktoli.app</code> và <code>GUIDE.md</code> vào một thư mục <b>Checktoli</b> trên USB. Dùng <b>zip</b>: giải nén, chép cả thư mục <b>Checktoli</b> vào USB.</li>
+<li>Trên máy của mình, mở Terminal và chạy <code>xattr -cr /Volumes/TÊN-USB/Checktoli</code> để máy người bán không chặn app (app chưa được Apple công chứng). USB exFAT có thể in vài dòng "Operation not permitted" cho file <code>._*</code>: bỏ qua được.</li>
+<li>Muốn chạy thẳng từ DMG: chép file <code>.dmg</code> vào USB rồi chạy <code>xattr -c /Volumes/TÊN-USB/*.dmg</code>. DMG chỉ đọc nên báo cáo được ghi vào thư mục <code>Reports</code> cạnh file <code>.dmg</code> trên USB; không thấy USB thì ghi ra Desktop.</li>
 <li>Mang theo: USB này, một USB nhỏ khác để thử cổng, tai nghe 3,5 mm, cáp HDMI + màn hình, cáp mạng (máy để bàn), sạc (máy xách tay).</li>
 <li>Đòi người bán cho xem hộp/hóa đơn, ghi lại serial.</li>
 </ol>
 
-<h2>2. Tại chỗ — một bước: nhấp đúp <code>KiemTraMac.app</code></h2>
+<h2>2. Tại chỗ — một bước: nhấp đúp <code>Checktoli.app</code></h2>
 <p>Nếu macOS báo không mở được (app chưa được Apple công chứng): vào <b>Cài đặt hệ thống &gt; Quyền riêng tư &amp; Bảo mật</b>, kéo xuống bấm <b>Vẫn mở (Open Anyway)</b>, nhập mật khẩu máy (<a href="https://support.apple.com/en-us/102445">hướng dẫn của Apple</a>). Cách này để lại một ngoại lệ bảo mật trên máy người bán; bước xóa máy sau cùng sẽ xóa nó.</p>
 <ol>
 <li>Màn hình đầu hiện máy đã tự nhận dạng (đời máy, chip, RAM, ổ, serial, macOS): so ngay với tin rao. Nhập thêm serial trên hộp, chip, RAM, ổ nếu muốn app đối chiếu, rồi bấm <b>Bắt đầu kiểm tra</b> (dưới 1 phút).</li>
 <li>Ở mục <b>Tổng quan</b> hoặc <b>Tải nặng</b>, bấm <b>Chạy bài tải</b> (10 phút): đo ổ, RAM, CPU, GPU, quạt. Cắm sạc nếu là máy xách tay. Lắng nghe quạt.</li>
 <li>Trong lúc chờ: xem ngoại hình, tra bảo hành, mở Parts &amp; Service. Sau đó thử từng cổng, bàn phím, bàn di, màn hình, loa, micro, camera, Touch ID bằng nút <b>Thử</b>, rồi <b>Chấm</b>. Máy không có cổng hay bộ phận đó thì chấm <b>Máy không có bộ phận này</b>. Camera/micro: bấm <b>Cho phép</b> khi macOS hỏi.</li>
 <li><b>Kiểm tra nâng cao</b> (cần <b>mật khẩu admin</b> do người bán tự gõ, cần mạng): hỏi máy chủ Apple xem serial có thuộc tổ chức nào.</li>
-<li>Vào <b>Báo cáo PDF</b>, bấm <b>Lưu PDF và HTML</b> (file nằm ở <code>BaoCao/</code> cạnh app trên USB), rồi thoát app bằng ⌘Q: app tự dọn dữ liệu nó tạo trên máy.</li>
+<li>Vào <b>Báo cáo PDF</b>, bấm <b>Lưu PDF và HTML</b> (file nằm ở <code>Reports/</code> cạnh app trên USB), rồi thoát app bằng ⌘Q: app tự dọn dữ liệu nó tạo trên máy.</li>
 </ol>
 
 <h2>3. Sau cùng (chỉ khi mọi thứ khác đã ổn)</h2>
@@ -55,7 +55,7 @@
 <li>Nối mạng, mở app, bấm <b>Cài đặt gói công cụ</b>. Danh sách cho biết cái nào đã có, cái nào thiếu hoặc bị lỗi.</li>
 <li>Bấm <b>Cài toàn bộ gói</b> (hoặc chọn từng mục). Công cụ đang lành được bỏ qua. Không cần Apple ID, trừ PDFgear (App Store). Khi cài Homebrew, macOS hỏi mật khẩu quản trị của máy. Mac Intel chưa có Homebrew thì không cài mới được.</li>
 <li>Mục báo <b>làm tiếp bằng tay</b>: theo dòng hướng dẫn rồi bấm <b>Kiểm lại</b>. Shear cần cấp quyền Accessibility và Input Monitoring.</li>
-<li>Lỗi cài đặt xem trong <code>~/Library/Logs/KiemTraMac/install.log</code>.</li>
+<li>Lỗi cài đặt xem trong <code>~/Library/Logs/Checktoli/install.log</code>.</li>
 </ol>
 
 <h2>App không làm / không biết được</h2>
@@ -63,6 +63,6 @@
 <li>Phần kiểm tra không đọc tệp cá nhân, không gửi gì đi. Ghi duy nhất: báo cáo trên USB và một file tạm 1 GB trên ổ máy (tự xóa). macOS vẫn có thể ghi nhận trong log hệ thống là app đã chạy, và để lại vài thư mục rỗng mang tên app trong thư mục tạm mà macOS không cho xóa (bước xóa máy sẽ xóa).</li>
 <li>Không phát hiện được linh kiện thay mà macOS không báo, vào nước chưa gây lỗi, máy gian lận chưa khóa, lỗi chỉ xảy ra sau nhiều giờ, ô RAM mà hệ điều hành đang dùng.</li>
 <li>Không đếm được lần tắt nguồn ép buộc hay sập nguồn không để lại file panic (chỉ có số “tắt đột ngột” của SSD).</li>
-<li>Nếu macOS chạy app từ bản sao tạm và không thấy USB, báo cáo ghi vào <code>Desktop/KiemTraMac</code> — chép về rồi xóa. Đường dẫn hiện ra khi lưu báo cáo.</li>
+<li>Nếu macOS chạy app từ bản sao tạm và không thấy USB, báo cáo ghi vào <code>Desktop/Checktoli</code> — chép về rồi xóa. Đường dẫn hiện ra khi lưu báo cáo.</li>
 </ul>
 </html>

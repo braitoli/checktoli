@@ -15,11 +15,11 @@ struct ToolsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button { model.screen = model.report.started ? .main : .start } label: { Label("Quay lại", systemImage: "chevron.left") }
-                Text("Cài đặt gói công cụ").font(.title2.bold())
+                Button { model.screen = model.report.started ? .main : .start } label: { Label(L("Back"), systemImage: "chevron.left") }
+                Text(L("Install tool packs")).font(.title2.bold())
                 Spacer()
                 if let s = state {
-                    Picker("Gói", selection: Binding(get: { s.pack }, set: { load($0, fresh: true) })) {
+                    Picker(L("Pack"), selection: Binding(get: { s.pack }, set: { load($0, fresh: true) })) {
                         ForEach(s.packs) { Text($0.name).tag($0.id) }
                     }
                     .frame(width: 300).disabled(busy)
@@ -27,25 +27,25 @@ struct ToolsView: View {
             }
             if let s = state {
                 HStack {
-                    Button("Cài toàn bộ gói") { install([]) }.buttonStyle(BigButton()).disabled(busy || pending.isEmpty)
-                    Button("Cài mục đã chọn (\(chosen.count))") { install(Array(chosen)) }.disabled(busy || chosen.isEmpty)
-                    Button("Chọn hết mục thiếu") { chosen = Set(pending.map { $0.id }) }.disabled(busy)
-                    Button("Bỏ chọn") { chosen = [] }.disabled(busy)
+                    Button(L("Install the whole pack")) { install([]) }.buttonStyle(BigButton()).disabled(busy || pending.isEmpty)
+                    Button(L("Install selected ({0})", chosen.count)) { install(Array(chosen)) }.disabled(busy || chosen.isEmpty)
+                    Button(L("Select all missing")) { chosen = Set(pending.map { $0.id }) }.disabled(busy)
+                    Button(L("Clear selection")) { chosen = [] }.disabled(busy)
                     Spacer()
                     if busy {
                         ProgressView().controlSize(.small)
-                        Button("Dừng") { send("install_cancel") }
+                        Button(L("Stop")) { send("install_cancel") }
                     } else {
-                        Button { load(s.pack, fresh: true) } label: { Label("Kiểm lại", systemImage: "arrow.clockwise") }
+                        Button { load(s.pack, fresh: true) } label: { Label(L("Check again"), systemImage: "arrow.clockwise") }
                     }
                 }
                 Text(summary).foregroundColor(.secondary)
                 if s.appStore != "yes" && tools.contains(where: { $0.appStore && $0.state != "installed" }) {
-                    Label(s.appStore == "no" ? "Cần đăng nhập Apple ID trong App Store để cài các mục App Store. Các mục khác cài được ngay."
-                          : "macOS không cho app xem bạn đã đăng nhập App Store chưa. Với mục App Store: đăng nhập Apple ID trong App Store trước.", systemImage: "person.crop.circle.badge.exclamationmark")
+                    Label(s.appStore == "no" ? L("Sign in to the App Store with an Apple ID to install App Store items. The others can be installed now.")
+                          : L("macOS does not let the app see whether you are signed in to the App Store. For App Store items, sign in there first."), systemImage: "person.crop.circle.badge.exclamationmark")
                         .foregroundColor(.orange)
                 }
-                Text("Nhật ký cài đặt: ~/Library/Logs/KiemTraMac/install.log").font(.caption).foregroundColor(.secondary).textSelection(.enabled)
+                Text(L("Install log: {0}", "~/Library/Logs/Checktoli/install.log")).font(.caption).foregroundColor(.secondary).textSelection(.enabled)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(tools) { t in
@@ -57,12 +57,13 @@ struct ToolsView: View {
                     .cornerRadius(10)
                 }
             } else {
-                HStack { ProgressView().controlSize(.small); Text("Đang kiểm công cụ trên máy…") }
+                HStack { ProgressView().controlSize(.small); Text(L("Checking the tools on this Mac…")) }
                 Spacer()
             }
         }
         .padding(20)
         .onAppear { load("", fresh: true) }
+        .onChange(of: model.lang) { _ in send("tools") }
         .onDisappear { timer?.invalidate() }
     }
 
@@ -70,7 +71,7 @@ struct ToolsView: View {
         let have = tools.filter { $0.state == "installed" }.count
         let broken = tools.filter { $0.state == "broken" }.count
         let failed = tools.filter { $0.phase == "failed" }.count
-        return ["Đã cài \(have)/\(tools.count)", broken > 0 ? "\(broken) bị lỗi" : "", failed > 0 ? "\(failed) cài không được" : ""]
+        return [L("Installed {0}/{1}", have, tools.count), broken > 0 ? L("Broken: {0}", broken) : "", failed > 0 ? L("Could not install: {0}", failed) : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -86,7 +87,7 @@ struct ToolsView: View {
                 .foregroundColor(installed ? .green : failed ? .red : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.name + (t.appStore ? " · App Store" : "")).fontWeight(.medium)
-                Text(installed ? "Đã cài \(t.version)" : t.state == "broken" ? "Cài lỗi: \(t.detail)" : "Chưa cài")
+                Text(installed ? L("Installed {0}", t.version) : t.state == "broken" ? L("Broken install: {0}", t.detail) : L("Not installed"))
                     .font(.callout).foregroundColor(.secondary)
                 if installed, t.message == nil, let n = t.note { Text(n).font(.callout).foregroundColor(.secondary) }
                 if let m = t.message { Text(m).font(.callout).foregroundColor(failed ? .red : .secondary).textSelection(.enabled) }
@@ -95,9 +96,9 @@ struct ToolsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if !installed {
                 if t.appStore {
-                    Button("Mở App Store") { send("app_store", ["id": t.id]) }
+                    Button(L("Open App Store")) { send("app_store", ["id": t.id]) }
                 } else {
-                    Button("Cài") { install([t.id]) }.disabled(busy)
+                    Button(L("Install")) { install([t.id]) }.disabled(busy)
                 }
             }
         }

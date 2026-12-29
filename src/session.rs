@@ -1,5 +1,7 @@
 //! Một phiên kiểm một máy: danh sách mục, trạng thái lưu trên USB và báo cáo HTML.
 use crate::collect::{self, Expect};
+use crate::i18n::{self, t};
+use crate::{k, l10n, tr};
 use crate::model::{item, verdict, Item, Status, Status::*};
 use crate::models::Caps;
 use crate::sys;
@@ -31,123 +33,123 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
     let unknown = c.family.is_empty();
     let laptop = c.laptop || unknown;
     let mut v = Vec::new();
-    let mut add = |g: &str, id: &str, title: &str, how: &str| v.push(item(g, id, title, NotChecked, "", how));
-    let g = "2. Khóa máy";
-    add(g, "icloud", "Đã đăng xuất iCloud", "Cài đặt hệ thống (Tùy chọn Hệ thống): phải hiện nút đăng nhập Tài khoản Apple / Apple ID. Không xem tên tài khoản.");
-    add(g, "erase", "Xóa máy + kích hoạt lại, không hỏi khóa/MDM", if c.secure_chip() || unknown {
-        "LÀM SAU CÙNG (xóa mất log). Cài đặt hệ thống > Cài đặt chung > Chuyển hoặc đặt lại > Xóa tất cả nội dung và cài đặt; kích hoạt qua Wi-Fi: không hiện Remote Management, không đòi tài khoản chủ cũ."
+    let mut add = |g: &str, id: &str, title: String, how: String| v.push(item(g, id, title, NotChecked, "", how));
+    let g = &format!("2. {}", t("Locks"));
+    add(g, "icloud", t("Signed out of iCloud"), t("System Settings (System Preferences): it must show the Apple Account / Apple ID sign-in button. Do not look at account names."));
+    add(g, "erase", t("Erase + re-activate without any lock or MDM prompt"), if c.secure_chip() || unknown {
+        t("DO THIS LAST (erasing removes the logs). System Settings > General > Transfer or Reset > Erase All Content and Settings; activate over Wi-Fi: no Remote Management screen and no previous owner's account requested.")
     } else {
-        "LÀM SAU CÙNG (xóa mất log). Máy không có chip T2: khởi động giữ Command-R, dùng Disk Utility xóa ổ rồi cài lại macOS; lúc thiết lập không được hiện Remote Management."
+        t("DO THIS LAST (erasing removes the logs). Without a T2 chip: hold Command-R at startup, erase the drive in Disk Utility and reinstall macOS; setup must not show Remote Management.")
     });
-    add(g, "dep_server", "Hỏi máy chủ Apple: serial có thuộc tổ chức nào (cần mật khẩu admin, cần mạng)", "Bấm \"Kiểm tra nâng cao\".");
-    add("1. Nhận dạng", "coverage", "Bảo hành / AppleCare", "Mở checkcoverage.apple.com, nhập serial: xem đúng đời máy và còn hạn đến khi nào.");
-    let g = "3. Bảo mật, linh kiện, ngoại hình";
-    add(g, "parts", "Lịch sử linh kiện và sửa chữa (Parts & Service)",
-        "macOS 26 trở lên: Cài đặt > Cài đặt chung > Giới thiệu > Parts & Service. Mục này CHỈ hiện khi máy phát hiện đã sửa. Không có mục = đạt; \"Used\"/\"Unverified\" = cảnh báo; \"Unknown\" = lỗi. macOS cũ hơn: để CHƯA KIỂM.");
-    add(g, "exterior", "Ngoại hình, ốc, vết cạy, vào nước", "Móp, cong, ốc tòe đầu, rỉ sét trong cổng, serial trên vỏ khớp serial trong máy.");
-    add(g, "recovery", "Khóa Recovery / mật khẩu firmware", if c.apple_silicon || unknown {
-        "Tắt máy, giữ nút nguồn đến khi thấy Options, chọn Options. Không được đòi mật khẩu Recovery hay tài khoản lạ (hỏi mật khẩu của chính người bán là bình thường)."
+    add(g, "dep_server", t("Ask Apple's server whether an organization owns this serial (admin password and network needed)"), t("Choose \"Advanced check\"."));
+    add(&format!("1. {}", t("Identification")), "coverage", t("Warranty / AppleCare"), t("Open checkcoverage.apple.com and enter the serial: confirm the model and when coverage ends."));
+    let g = &format!("3. {}", t("Security, parts, condition"));
+    add(g, "parts", t("Parts and service history (Parts & Service)"),
+        t("macOS 26 or later: System Settings > General > About > Parts & Service. The section ONLY appears when the Mac detects a repair. No section = pass; \"Used\"/\"Unverified\" = warning; \"Unknown\" = fail. Older macOS: leave it NOT CHECKED."));
+    add(g, "exterior", t("Exterior, screws, pry marks, liquid damage"), t("Dents, bends, stripped screws, corrosion in ports; the serial on the case matches the one in the system."));
+    add(g, "recovery", t("Recovery lock / firmware password"), if c.apple_silicon || unknown {
+        t("Shut down, hold the power button until Options appears, choose Options. It must not ask for a Recovery password or an unknown account (asking for the seller's own password is normal).")
     } else {
-        "Tắt máy, bật lại và giữ phím Option: thấy ổ khóa đòi mật khẩu firmware là phải bắt người bán gỡ. Thử cả Command-R vào Recovery."
+        t("Shut down, start again holding Option: a padlock asking for a firmware password means the seller must remove it. Also try Command-R into Recovery.")
     });
-    add("6. Lịch sử lỗi", "diagnostics", "Apple Diagnostics", if c.apple_silicon || unknown {
-        "Tắt máy. Giữ nút nguồn đến khi thấy Options, thả ra, giữ Command-D. ADP000 = không lỗi. Mã khác: tra support.apple.com/102334."
+    add(&format!("6. {}", t("Error history")), "diagnostics", "Apple Diagnostics".into(), if c.apple_silicon || unknown {
+        t("Shut down. Hold the power button until Options appears, release it, then hold Command-D. ADP000 = no issues. Other codes: see support.apple.com/102334.")
     } else {
-        "Tắt máy, bật lại và giữ phím D (không được thì Option-D, cần mạng). ADP000 = không lỗi. Mã khác: tra support.apple.com/102334."
+        t("Shut down, start again holding D (if that fails, Option-D, needs network). ADP000 = no issues. Other codes: see support.apple.com/102334.")
     });
-    let g = "7. Kết nối";
+    let g = &format!("7. {}", t("Connectivity"));
     let family = c.family.as_str();
-    let mut ports: Vec<(String, String)> = (1..=c.tb_ports.max(2)).map(|n| (format!("port_tb{n}"), format!("Cổng USB-C / Thunderbolt {n}"))).collect();
-    let mut extra = |id: &str, title: &str| ports.push((id.into(), title.into()));
+    let mut ports: Vec<(String, String)> = (1..=c.tb_ports.max(2)).map(|n| (format!("port_tb{n}"), tr!("USB-C / Thunderbolt port {0}", n))).collect();
+    let mut extra = |id: &str, title: String| ports.push((id.into(), title));
     let model = c.model_id.as_str();
     // Hai cổng USB-C mặt trước không phải Thunderbolt nên không nằm trong số cổng đếm được.
     if FRONT_USBC.contains(&model) {
-        extra("port_usbc_front1", "Cổng USB-C mặt trước 1");
-        extra("port_usbc_front2", "Cổng USB-C mặt trước 2");
+        extra("port_usbc_front1", t("Front USB-C port 1"));
+        extra("port_usbc_front2", t("Front USB-C port 2"));
     }
     let desktop = !laptop;
     // Đời máy khác nhau: cổng nào máy không có thì người kiểm bấm "Không có cổng này".
     if desktop || family == "MacBook Pro" || !c.apple_silicon {
-        extra("port_usba", "Cổng USB-A");
-        extra("port_hdmi", "HDMI");
-        extra("port_sd", "Khe thẻ SD");
+        extra("port_usba", t("USB-A port"));
+        extra("port_hdmi", "HDMI".into());
+        extra("port_sd", t("SD card slot"));
     }
     if desktop {
-        extra("port_eth", "Ethernet (LAN)");
+        extra("port_eth", t("Ethernet (LAN)"));
     }
     if laptop {
-        extra("port_magsafe", "Cổng sạc MagSafe");
+        extra("port_magsafe", t("MagSafe charging port"));
     }
-    extra("port_jack", "Giắc tai nghe 3,5 mm");
+    extra("port_jack", t("3.5 mm headphone jack"));
     for (id, title) in &ports {
-        add(g, id, title, "Bấm \"Thử\" rồi mới cắm thiết bị vào đúng cổng này.");
+        add(g, id, title.clone(), t("Choose \"Test\", then plug a device into this port."));
     }
     if !c.apple_silicon && !unknown {
-        add("2. Khóa máy", "firmware", "Mật khẩu firmware (Intel)", "Bấm \"Kiểm tra nâng cao\", hoặc giữ phím Option lúc bật máy.");
+        add(&format!("2. {}", t("Locks")), "firmware", t("Firmware password (Intel)"), t("Choose \"Advanced check\", or hold Option while starting up."));
     }
-    let g = "8. Tải nặng";
-    add(g, "cpu", "CPU dưới tải", "Chạy bài tải nặng.");
-    add(g, "gpu", "GPU dưới tải", "Chạy bài tải nặng.");
-    add(g, "fan", "Quạt", "Chạy bài tải nặng.");
-    add(g, "memory", "Kiểm tra RAM", "Chạy bài tải nặng.");
-    add("5. Ổ SSD", "speed", "Tốc độ ổ trong", "Chạy bài tải nặng.");
-    let g = "9. Kiểm bằng tay";
-    add(g, "speakers", "Loa", "Nghe trái, phải, quét tần số: không rè.");
-    add(g, "keyboard", "Bàn phím (từng phím)", "Bấm mọi phím cho tới khi sáng hết.");
-    add(g, "trackpad", "Bàn di chuột", "Rê phủ kín lưới, bấm, bấm phải.");
-    add(g, "forceclick", "Force click", "Bấm mạnh trên vùng thử. Đời không có Force Touch: bấm \"Máy không có\".");
+    let g = &format!("8. {}", t("Stress test"));
+    add(g, "cpu", t("CPU under load"), t("Run the stress test."));
+    add(g, "gpu", t("GPU under load"), t("Run the stress test."));
+    add(g, "fan", t("Fan"), t("Run the stress test."));
+    add(g, "memory", t("Memory test"), t("Run the stress test."));
+    add(&format!("5. {}", t("SSD")), "speed", t("Internal drive speed"), t("Run the stress test."));
+    let g = &format!("9. {}", t("Hands-on checks"));
+    add(g, "speakers", t("Speakers"), t("Listen left, right and a frequency sweep: no buzzing."));
+    add(g, "keyboard", t("Keyboard (every key)"), t("Press every key until all of them light up."));
+    add(g, "trackpad", t("Trackpad"), t("Cover the whole grid, click and right-click."));
+    add(g, "forceclick", t("Force click"), t("Press firmly on the test area. Models without Force Touch: choose \"Not on this Mac\"."));
     if c.builtin_display || unknown {
-        add(g, "screen", "Màn hình (điểm chết, hở sáng, đều màu)", "Xem từng màu toàn màn hình trong phòng tối.");
+        add(g, "screen", t("Display (dead pixels, light bleed, uniformity)"), t("View each color full screen in a dark room."));
     } else {
-        add(g, "screen", "Cổng xuất hình (màu trên màn gắn ngoài)", "Cắm màn hình và xem các màu.");
+        add(g, "screen", t("Video output (colors on an external display)"), t("Connect a display and view the colors."));
     }
-    add(g, "mic", "Micro", "Ghi 3 giây rồi nghe lại.");
-    add(g, "camera", "Camera", "Xem hình trực tiếp.");
-    add(g, "touchid", "Touch ID", "Đặt ngón tay đã đăng ký (người bán, hoặc đăng ký sau khi xóa máy). Đời máy có Touch ID mà không nhận là lỗi.");
+    add(g, "mic", t("Microphone"), t("Record 3 seconds, then play it back."));
+    add(g, "camera", t("Camera"), t("View the live picture."));
+    add(g, "touchid", "Touch ID".into(), t("Use an enrolled finger (the seller's, or enroll after erasing). A model with Touch ID that does not read it is faulty."));
 
     let mut absent: Vec<(&str, &str)> = Vec::new();
     if !unknown {
         if !c.fans {
-            absent.push(("fan", "đời máy này không có quạt"));
+            absent.push(("fan", k!("this model has no fan")));
         }
         for (id, models) in [("port_usba", NO_USBA), ("port_sd", NO_SD)] {
             if models.contains(&c.model_id.as_str()) {
-                absent.push((id, "đời máy này không có cổng này"));
+                absent.push((id, k!("this model does not have this port")));
             }
         }
         if c.family == "iMac" {
-            absent.push(("port_hdmi", "iMac không có cổng HDMI"));
+            absent.push(("port_hdmi", k!("iMac has no HDMI port")));
         }
         if !c.laptop {
             for id in ["keyboard", "trackpad", "forceclick"] {
-                absent.push((id, "máy để bàn, không gắn liền"));
+                absent.push((id, k!("desktop Mac, not built in")));
             }
         }
         if !c.mic {
-            absent.push(("mic", "máy không có micro trong"));
+            absent.push(("mic", k!("no built-in microphone")));
         }
         if !c.camera {
-            absent.push(("camera", "máy không có camera trong"));
+            absent.push(("camera", k!("no built-in camera")));
         }
         // Không cảm biến nhận được và máy không có chip bảo mật thì không thể có Touch ID.
         if !c.laptop {
             // macOS báo "có Touch ID" cả trên Mac để bàn không gắn bàn phím nào có cảm biến.
-            absent.push(("touchid", "máy để bàn, Touch ID chỉ có trên bàn phím rời"));
+            absent.push(("touchid", k!("desktop Mac, Touch ID only exists on separate keyboards")));
         } else if !c.touch_id && !c.apple_silicon && !c.t2 && !c.t1 {
-            absent.push(("touchid", "máy không có Touch ID"));
+            absent.push(("touchid", k!("this Mac has no Touch ID")));
         }
     }
     for i in v.iter_mut() {
         if let Some((_, why)) = absent.iter().find(|(id, _)| *id == i.id) {
-            (i.status, i.value, i.note) = (Na, why.to_string(), String::new());
+            (i.status, i.value, i.note) = (Na, t(why), String::new());
         }
         i.critical = matches!(i.id.as_str(), "icloud" | "erase" | "memory" | "cpu" | "screen" | "exterior" | "keyboard");
     }
     v
 }
 
-/// Giao diện dựa vào chữ "người kiểm" để hiện nút bỏ chấm.
-const BY_HAND_NA: &str = "người kiểm xác nhận máy không có";
+/// The screen offers "clear" for items marked this way.
+pub const BY_HAND_NA: &str = k!("inspector confirmed this Mac does not have it");
 
 /// Mục phụ thuộc trạng thái hiện tại: không bao giờ lấy lại từ lần chạy trước.
 const ALWAYS_FRESH: &[&str] = &[
@@ -155,16 +157,25 @@ const ALWAYS_FRESH: &[&str] = &[
     "secure_boot", "sip", "ssv", "kext", "dev_mdm", "gatekeeper", "boot_args", "condition", "ssd_temp",
 ];
 
+/// The leading date of an "erased on" value, if it has one.
+fn date_of(value: &str) -> Option<String> {
+    i18n::render(value, "en").split_whitespace().next().filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(String::from)
+}
+
 /// Ghép kết quả mới với lần trước: mục lần này chưa kiểm thì giữ kết quả cũ.
 pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
     let mut out: Vec<Item> = new
         .into_iter()
         .map(|mut n| {
-            // Xóa máy đổi mốc này: giữ lại mốc đã thấy ở lần kiểm trước.
+            // Erasing the Mac moves this date: keep the one seen by the earlier check.
             if n.id == "x_erase" {
-                if let Some(o) = old.iter().find(|o| o.id == n.id && o.value != n.value) {
-                    let before = o.note.split(" Lần kiểm trước: ").nth(1).map_or(o.value.clone(), str::to_string);
-                    n.note = format!("{} Lần kiểm trước: {before}", n.note);
+                if let Some(o) = old.iter().find(|o| o.id == n.id) {
+                    // Only the date counts: "(N days ago)" grows on every later check.
+                    let now = date_of(&n.value);
+                    if let Some(before) = [&o.prev, &o.value].into_iter().filter_map(|v| date_of(v)).find(|d| Some(d) != now.as_ref()) {
+                        n.note = format!("{} {}", n.note, tr!("Previous check: {0}", before));
+                        n.prev = before;
+                    }
                 }
             }
             if n.status != NotChecked || ALWAYS_FRESH.contains(&n.id.as_str()) {
@@ -172,11 +183,8 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
             }
             match old.iter().find(|o| o.id == n.id && o.status != NotChecked) {
                 Some(o) => {
-                    let mut o = o.clone();
-                    if !o.note.contains("(lần chạy trước)") {
-                        o.note = format!("(lần chạy trước) {}", o.note);
-                    }
-                    o
+                    let note = if o.note.is_empty() { n.note } else { o.note.clone() };
+                    Item { note, old: true, group: n.group, title: n.title, ..o.clone() }
                 }
                 None => n,
             }
@@ -190,7 +198,7 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
 /// nhìn thấy: giữ nguyên thì dùng tiếp (lỗi lệch cấu hình không tự mất sau khi mở lại), xóa thì mất thật.
 pub fn saved_expect(dir: &Path, caps: &Caps, serial: &str) -> Expect {
     let s = Session { serial_read: serial.into(), caps: caps.clone(), ..Default::default() };
-    std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()).map(|s| s.expect).unwrap_or_default()
+    s.load_saved(dir).map(|s| s.expect).unwrap_or_default()
 }
 
 impl Session {
@@ -200,17 +208,17 @@ impl Session {
 
     pub fn from_raw(raw: collect::Raw, expect: Expect, dir: &Path) -> Session {
         let hw = |k: &str| raw.hardware.as_ref().and_then(|h| h[k].as_str()).map(String::from);
-        let serial_read = hw("serial_number").unwrap_or_else(|| "khong-ro".into());
+        let serial_read = hw("serial_number").unwrap_or_else(|| "unknown".into());
         let machine = if raw.hardware.is_some() {
             let g = |k: &str| hw(k).unwrap_or_else(|| "?".into());
             let chip = hw("chip_type").unwrap_or_else(|| g("cpu_type"));
-            let name = if raw.caps.generation.is_empty() { format!("{} (không nhận ra đời máy)", g("machine_name")) } else { raw.caps.generation.clone() };
+            let name = if raw.caps.generation.is_empty() { tr!("{0} (unrecognized model)", g("machine_name")) } else { raw.caps.generation.clone() };
             format!("{name} · {chip} · {} RAM · {} · macOS {}", g("physical_memory"), g("machine_model"), raw.os_version.clone().unwrap_or_default())
         } else {
-            "không đọc được".into()
+            t("could not be read")
         };
         let mut s = Session { expect, serial_read, machine, checked_at: sys::now(), items: Vec::new(), caps: raw.caps.clone() };
-        let old: Option<Session> = std::fs::read(s.state_path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let old = s.load_saved(dir);
         let mut items = collect::evaluate(&raw, &s.expect);
         let extra: Vec<Item> = pending_items(&s.caps).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
         items.extend(extra);
@@ -234,8 +242,8 @@ impl Session {
         // Mục bắt buộc không được gạt đi bằng "máy không có".
         if let Some(i) = self.items.iter_mut().find(|i| i.id == id && !(i.critical && status == Status::Na)) {
             i.status = status;
-            i.value = if status == Status::Na { BY_HAND_NA.to_string() } else { value.to_string() };
-            i.note = i.note.trim_start_matches("(lần chạy trước) ").to_string();
+            i.value = if status == Status::Na { t(BY_HAND_NA) } else { value.to_string() };
+            i.old = false;
         }
     }
 
@@ -245,34 +253,109 @@ impl Session {
         format!("{}-{clean}", if family.is_empty() { "Mac" } else { &family })
     }
 
+    /// Working state: language-neutral, so reports can be re-issued in any language.
     fn state_path(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("{}.json", self.stem()))
+        dir.join(format!("{}.state.json", self.stem()))
     }
 
-    /// Ghi trạng thái và báo cáo HTML; trả đường dẫn báo cáo.
+    /// The last saved state; falls back to the plain `.json` written by v0.3 and older.
+    fn load_saved(&self, dir: &Path) -> Option<Session> {
+        let read = |p: PathBuf| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok());
+        read(self.state_path(dir)).or_else(|| {
+            let mut s = read(dir.join(format!("{}.json", self.stem())))?;
+            l10n::legacy_items(&mut s.items);
+            Some(s)
+        })
+    }
+
+    /// Writes the state plus HTML, Markdown and JSON reports in the current language; returns the HTML path.
     pub fn save(&self, dir: &Path) -> std::io::Result<PathBuf> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(self.state_path(dir), serde_json::to_vec_pretty(self)?)?;
-        let path = dir.join(format!("{}.html", self.stem()));
-        std::fs::write(&path, self.html())?;
-        Ok(path)
+        let lang = i18n::lang();
+        let file = |ext: &str| dir.join(format!("{}.{ext}", self.stem()));
+        std::fs::write(file("json"), serde_json::to_vec_pretty(&self.export(lang)?)?)?;
+        std::fs::write(file("md"), self.markdown(lang))?;
+        std::fs::write(file("html"), self.html(lang))?;
+        Ok(file("html"))
     }
 
-    pub fn html(&self) -> String {
+    fn export(&self, lang: &str) -> std::io::Result<serde_json::Value> {
         let (v, reasons) = verdict(&self.items);
-        let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-        let cls = |s: Status| match s { Pass => "p", Warn => "w", Fail => "f", NotChecked => "n", Info => "i", Na => "a" };
+        let mut json = serde_json::to_value(self)?;
+        json["language"] = lang.into();
+        json["verdict"] = v.label_for(self.new_mac()).into();
+        json["reasons"] = reasons.into();
+        i18n::render_json(&mut json, lang);
+        Ok(json)
+    }
+
+    fn new_mac(&self) -> bool {
+        self.expect.new_mac == "1"
+    }
+
+    fn heading(&self) -> String {
+        t(if self.new_mac() { k!("New Mac acceptance report") } else { k!("Used Mac inspection report") })
+    }
+
+    fn summary_line(&self) -> String {
         let count = |s: Status| self.items.iter().filter(|i| i.status == s).count();
+        tr!("Passed {0} · Warnings {1} · Failed {2} · Not checked {3}", count(Pass), count(Warn), count(Fail), count(NotChecked))
+    }
+
+    fn footnotes(&self) -> String {
+        format!(
+            "{} {}",
+            tr!("* Required item: while one is not checked, the result cannot be \"{0}\". \"Not checked\" does not mean passed.", crate::model::Verdict::Buy.label_for(self.new_mac())),
+            t("Software cannot detect: replaced parts that Apple has calibrated, liquid damage that has not failed yet, fraudulently obtained Macs that are not locked, and faults that only appear after many hours."),
+        )
+    }
+
+    /// Note as shown: results carried over from an earlier run say so.
+    pub fn note_of(i: &Item) -> String {
+        if i.old { tr!("(previous run) {0}", i.note) } else { i.note.clone() }
+    }
+
+    pub fn markdown(&self, lang: &str) -> String {
+        let (v, reasons) = verdict(&self.items);
+        // Pipes and newlines would break a table row.
+        let md = |s: &str| i18n::render(s, lang).replace('\\', "\\\\").replace('|', "\\|").replace('<', "&lt;").replace(['\r', '\n'], " ");
+        let mut out = format!(
+            "# {}\n\n{}  \n{}: **{}** · {}\n\n## {}\n\n",
+            md(&self.heading()), md(&self.machine), md(&t("Serial")), md(&self.serial_read), md(&tr!("Checked at {0}", self.checked_at)), md(&v.label_for(self.new_mac())),
+        );
+        for r in &reasons {
+            out += &format!("- {}\n", md(r));
+        }
+        out += &format!("\n{}\n", md(&self.summary_line()));
+        let mut group = "";
+        for i in &self.items {
+            if i.group != group {
+                group = &i.group;
+                out += &format!("\n## {}\n\n| {} | {} | {} |\n|---|---|---|\n", md(group), md(&t("Status")), md(&t("Item")), md(&t("Result")));
+            }
+            let note = Session::note_of(i);
+            let detail = [i.value.as_str(), note.as_str()].iter().filter(|s| !s.is_empty()).map(|s| md(s)).collect::<Vec<_>>().join(" — ");
+            out += &format!("| {} | {}{} | {detail} |\n", md(&i.status.label()), md(&i.title), if i.critical { " \\*" } else { "" });
+        }
+        out + &format!("\n{}\n", md(&self.footnotes()))
+    }
+
+    pub fn html(&self, lang: &str) -> String {
+        let (v, reasons) = verdict(&self.items);
+        // Translate first, then escape.
+        let r = |s: &str| i18n::render(s, lang).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+        let cls = |s: Status| match s { Pass => "p", Warn => "w", Fail => "f", NotChecked => "n", Info => "i", Na => "a" };
         let mut rows = String::new();
         let mut group = "";
         for i in &self.items {
             if i.group != group {
                 group = &i.group;
-                rows += &format!("<tr><th colspan=3>{}</th></tr>", esc(group));
+                rows += &format!("<tr><th colspan=3>{}</th></tr>", r(group));
             }
             rows += &format!(
                 "<tr><td class=s><b class={}>{}</b></td><td>{}{}</td><td>{}<small>{}</small></td></tr>",
-                cls(i.status), i.status.label(), esc(&i.title), if i.critical { " *" } else { "" }, esc(&i.value), esc(&i.note)
+                cls(i.status), r(&i.status.label()), r(&i.title), if i.critical { " *" } else { "" }, r(&i.value), r(&Session::note_of(i))
             );
         }
         let color = match v {
@@ -281,7 +364,7 @@ impl Session {
             _ => "#b54708",
         };
         format!(
-            r#"<!doctype html><html lang=vi><meta charset=utf-8><title>Kiểm tra {stem}</title><style>
+            r#"<!doctype html><html lang={lang}><meta charset=utf-8><title>Checktoli {stem}</title><style>
 body{{font:13px/1.45 -apple-system,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1f2328}}
 .v{{border:3px solid {color};border-radius:10px;padding:12px 16px}} .v h2{{color:{color};margin:0 0 6px}}
 table{{border-collapse:collapse;width:100%;margin-top:14px}} td,th{{border-bottom:1px solid #d0d7de;padding:5px 8px;text-align:left;vertical-align:top}}
@@ -289,17 +372,16 @@ th{{background:#f6f8fa}} td.s{{white-space:nowrap}} small{{display:block;color:#
 b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606a;border:1px dashed #8c959f;padding:0 4px}} b.a{{color:#8c959f}} b.i{{color:#0969da}}
 @media print{{body{{margin:0}} tr{{break-inside:avoid}} *{{-webkit-print-color-adjust:exact}}}}
 </style><h1>{heading}</h1>
-<p>{machine}<br>Serial: <b>{serial}</b> · Kiểm lúc {at}</p>
+<p>{machine}<br>{serial_word}: <b>{serial}</b> · {at}</p>
 <div class=v><h2>{verdict}</h2><ul>{reasons}</ul>
-<p>Đạt {p} · Cảnh báo {w} · Lỗi {f} · Chưa kiểm {n}</p></div>
+<p>{summary}</p></div>
 <table>{rows}</table>
-<p><small>* Mục bắt buộc: còn chưa kiểm thì không được kết luận "MUA ĐƯỢC". "CHƯA KIỂM" không có nghĩa là đạt.
-Phần mềm không phát hiện được: linh kiện thay đã được Apple hiệu chỉnh, hư hỏng do nước chưa gây lỗi, máy có nguồn gốc gian lận nhưng chưa khóa, và lỗi chỉ xuất hiện sau nhiều giờ.</small></p></html>"#,
-            heading = if self.expect.new_mac == "1" { "Biên bản nghiệm thu Mac mới" } else { "Báo cáo kiểm tra Mac cũ" },
-            stem = esc(&self.stem()), machine = esc(&self.machine), serial = esc(&self.serial_read), at = esc(&self.checked_at),
-            verdict = v.label_for(self.expect.new_mac == "1"),
-            reasons = reasons.iter().map(|r| format!("<li>{}</li>", esc(r))).collect::<String>(),
-            p = count(Pass), w = count(Warn), f = count(Fail), n = count(NotChecked),
+<p><small>{footnotes}</small></p></html>"#,
+            heading = r(&self.heading()),
+            stem = r(&self.stem()), machine = r(&self.machine), serial_word = r(&t("Serial")), serial = r(&self.serial_read), at = r(&tr!("Checked at {0}", self.checked_at)),
+            verdict = r(&v.label_for(self.new_mac())),
+            reasons = reasons.iter().map(|x| format!("<li>{}</li>", r(x))).collect::<String>(),
+            summary = r(&self.summary_line()), footnotes = r(&self.footnotes()),
         )
     }
 }
@@ -327,9 +409,12 @@ mod tests {
         let before = item("g", "x_erase", "", Info, "05/07/2026 (176 ngày trước)", "a.");
         let after = |v: &str| item("g", "x_erase", "", Info, v, "b.");
         let m = merge(vec![after("28/12/2026 (0 ngày trước)")], &[before]);
-        assert!(m[0].note.contains("Lần kiểm trước: 05/07/2026"));
+        assert!(crate::i18n::render(&m[0].note, "en").contains("Previous check: 05/07/2026"));
         let again = merge(vec![after("29/12/2026 (0 ngày trước)")], &m);
-        assert!(again[0].note.contains("Lần kiểm trước: 05/07/2026"));
+        assert!(crate::i18n::render(&again[0].note, "en").contains("Previous check: 05/07/2026"));
+        // The same date on a later day is not a change.
+        let same = merge(vec![after("28/12/2026 (1 ngày trước)")], &[item("g", "x_erase", "", Info, "28/12/2026 (0 ngày trước)", "a.")]);
+        assert_eq!((same[0].note.as_str(), same[0].prev.as_str()), ("b.", ""));
     }
 
     #[test]
@@ -411,7 +496,7 @@ mod tests {
         }
         s.mark("trackpad", Status::Na, "0/112 ô");
         let t = s.items.iter().find(|i| i.id == "trackpad").unwrap();
-        assert_eq!((t.status, t.value.as_str()), (Status::Na, BY_HAND_NA));
+        assert_eq!((t.status, t.value.as_str()), (Status::Na, crate::i18n::t(BY_HAND_NA).as_str()));
     }
 
     #[test]
@@ -429,21 +514,50 @@ mod tests {
         let raw = || crate::fixtures::raw("air").unwrap();
         let typed = Expect { serial: "SAI".into(), ram: "8".into(), made: "03/2024".into(), ..Default::default() };
         Session::from_raw(raw(), typed, &dir).save(&dir).unwrap();
-        let prefill = saved_expect(&dir, &raw().caps, "GIALAP-AIR");
+        let prefill = saved_expect(&dir, &raw().caps, "SAMPLE-AIR");
         assert_eq!((prefill.serial.as_str(), prefill.ram.as_str(), prefill.made.as_str()), ("SAI", "8", "03/2024"));
         let again = Session::from_raw(raw(), prefill, &dir);
         for id in ["serial", "ram"] {
             assert_eq!(status(&again.items, id), Status::Fail, "{id}");
         }
         Session::from_raw(raw(), Expect::default(), &dir).save(&dir).unwrap();
-        assert!(saved_expect(&dir, &raw().caps, "GIALAP-AIR").ram.is_empty());
+        assert!(saved_expect(&dir, &raw().caps, "SAMPLE-AIR").ram.is_empty());
         assert_eq!(status(&Session::from_raw(raw(), Expect::default(), &dir).items, "ram"), Status::Info);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn html_escapes_and_shows_unchecked() {
-        let h = session(pending_items(&Caps::default())).html();
-        assert!(h.contains("&lt;m&gt;") && h.contains("CHƯA KIỂM") && !h.contains("class=p>"));
+    fn reports_escape_translate_and_show_unchecked() {
+        let s = session(pending_items(&Caps::default()));
+        let h = s.html("en");
+        assert!(h.contains("&lt;m&gt;") && h.contains("NOT CHECKED") && !h.contains("class=p>") && !h.contains('\x01'));
+        assert!(s.html("vi").contains("CHƯA KIỂM") && s.html("vi").contains("<html lang=vi>"));
+        let md = s.markdown("en");
+        assert!(md.contains("| NOT CHECKED |") && md.contains("&lt;m>") && !md.contains('\x01'), "{md}");
+    }
+
+    #[test]
+    fn a_v031_state_file_loads_and_is_translated() {
+        let dir = std::env::temp_dir().join(format!("kt-legacy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"expect":{"ram":"8"},"serial_read":"SAMPLE-MINI","machine":"m","checked_at":"28/12/2026 10:00","items":[
+            {"id":"screen","group":"9. Kiểm bằng tay","title":"Cổng xuất hình","status":"pass","value":"Đã xem đủ 6 màu","note":"(lần chạy trước) Cắm màn hình và xem các màu.","critical":true},
+            {"id":"port_hdmi","group":"7. Kết nối","title":"HDMI","status":"na","value":"người kiểm xác nhận máy không có","note":"","critical":false},
+            {"id":"x_erase","group":"6b","title":"t","status":"info","value":"05/07/2026 (1 ngày trước)","note":"a. Lần kiểm trước: 01/01/2026","critical":false}]}"#;
+        std::fs::write(dir.join("MacMini-SAMPLE-MINI.json"), old).unwrap();
+        let raw = crate::fixtures::raw("mini").unwrap();
+        assert_eq!(saved_expect(&dir, &raw.caps, "SAMPLE-MINI").ram, "8");
+        let s = Session::from_raw(raw, Expect::default(), &dir);
+        let find = |id: &str| s.items.iter().find(|i| i.id == id).unwrap();
+        let screen = find("screen");
+        assert_eq!((screen.status, screen.old), (Status::Pass, true));
+        assert_eq!(i18n::render(&screen.title, "en"), "Video output (colors on an external display)");
+        assert_eq!(i18n::render(&Session::note_of(screen), "en"), "(previous run) Connect a display and view the colors.");
+        assert_eq!(find("port_hdmi").value, t(BY_HAND_NA));
+        assert_eq!(i18n::render(&screen.value, "en"), "Viewed all 6 colors");
+        assert!(i18n::render(&find("x_erase").note, "en").contains("Previous check: 2026-01-01"));
+        s.save(&dir).unwrap();
+        assert!(dir.join("MacMini-SAMPLE-MINI.state.json").is_file() && dir.join("MacMini-SAMPLE-MINI.md").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
