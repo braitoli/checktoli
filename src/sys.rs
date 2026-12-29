@@ -22,6 +22,11 @@ fn translated() -> bool {
 
 /// `None` nếu lệnh không chạy được hoặc quá giờ. Không bao giờ coi là "đạt".
 pub fn run(cmd: &str, args: &[&str], secs: u64) -> Option<Out> {
+    run_with(cmd, args, secs, None)
+}
+
+/// Như `run`, thêm PATH: app mở từ Finder không có PATH của shell nên script `env node` (npm...) sẽ không chạy.
+pub fn run_with(cmd: &str, args: &[&str], secs: u64, path: Option<&str>) -> Option<Out> {
     // Chạy qua Rosetta thì công cụ hệ thống con cũng bị dịch và báo sai máy
     // (dòng máy "Mac", không có tên chip): ép chúng chạy đúng kiến trúc thật.
     let mut command = if translated() {
@@ -31,6 +36,9 @@ pub fn run(cmd: &str, args: &[&str], secs: u64) -> Option<Out> {
     } else {
         Command::new(cmd)
     };
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
     let mut child = command
         .args(args)
         .env("LC_ALL", "C")

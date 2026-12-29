@@ -23,6 +23,12 @@ pub enum Install {
     /// Bộ cài dòng lệnh chính thức của nhà phát hành.
     Script { url: String, #[serde(default)] args: Vec<String> },
     AppStore { id: String },
+    /// Bộ cài chính thức của Homebrew, không hỏi gì; quyền admin qua hộp thoại mật khẩu.
+    Homebrew { url: String },
+    /// `brew install`; tên formula trùng tên lệnh để chỉ cài cái còn thiếu.
+    Brew { formulae: Vec<String> },
+    /// `npm install -g`.
+    Npm { package: String },
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -31,6 +37,12 @@ pub struct Tool {
     pub name: String,
     pub app: Option<String>,
     pub cli: Option<String>,
+    /// Các lệnh phải chạy được mới tính là đã cài, vd "ffprobe -version". Trống = `cli --version`.
+    #[serde(default)]
+    pub probes: Vec<String>,
+    /// Id công cụ phải cài trước (đứng trước trong gói).
+    #[serde(default)]
+    pub requires: Vec<String>,
     /// TeamIdentifier chữ ký Apple phải khớp
     pub team: Option<String>,
     /// Lệnh nằm trong app (đường dẫn tính từ gốc .app), cũng phải chạy được mới tính là đã cài.
@@ -160,18 +172,104 @@ pub fn check(t: &Tool) -> Check {
         let found = check_app(&app, t.team.as_deref());
         let Some(inside) = t.app_cli.as_ref().filter(|_| found.state == State::Installed) else { return found };
         let bin = app.join(inside).display().to_string();
-        return match sys::run(&bin, &["--version"], 30) {
+        return match sys::run_with(&bin, &["--version"], 30, Some(&path_env())) {
             Some(o) if o.ok => found,
             _ => Check { state: State::Broken, detail: format!("lệnh {inside} trong app không chạy được"), ..found },
         };
     }
     let Some(cli) = &t.cli else { return missing };
-    let Some(bin) = bin_dirs().iter().map(|d| d.join(cli)).find(|p| p.symlink_metadata().is_ok()) else { return missing };
-    let shown = bin.display().to_string();
-    match sys::run(&shown, &["--version"], 30) {
-        Some(o) if o.ok => Check { state: State::Installed, version: o.stdout.lines().next().unwrap_or_default().trim().to_string(), detail: shown },
-        _ => Check { state: State::Broken, version: String::new(), detail: format!("{shown} --version không chạy được") },
+    check_cli(cli, &t.probes, &bin_dirs())
+}
+
+fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    dirs.iter().map(|d| d.join(name)).find(|p| p.symlink_metadata().is_ok())
+}
+
+/// Thiếu lệnh chính = chưa cài; có lệnh chính mà một lệnh đi kèm thiếu hay không chạy = lỗi.
+fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
+    let Some(main) = find_in(dirs, cli) else { return Check { state: State::Missing, version: String::new(), detail: String::new() } };
+    let broken = |detail: String| Check { state: State::Broken, version: String::new(), detail };
+    let default = [format!("{cli} --version")];
+    let probes = if probes.is_empty() { &default[..] } else { probes };
+    let path = path_env();
+    let mut versions = Vec::new();
+    for probe in probes {
+        let mut words = probe.split_whitespace();
+        let name = words.next().unwrap_or_default();
+        let Some(bin) = find_in(dirs, name) else { return broken(format!("thiếu lệnh {name}")) };
+        let args: Vec<&str> = words.collect();
+        match sys::run_with(&bin.display().to_string(), &args, 60, Some(&path)) {
+            Some(o) if o.ok => {
+                let line = o.stdout.lines().next().unwrap_or_default().split(" Copyright").next().unwrap_or_default().trim();
+                // Số trơ trọi (npm in "11.6.0") thì ghi thêm tên lệnh cho dễ đọc.
+                versions.push(if probes.len() > 1 && line.starts_with(|c: char| c.is_ascii_digit() || c == 'v') { format!("{name} {line}") } else { line.to_string() });
+            }
+            _ => return broken(format!("{} {} không chạy được", bin.display(), args.join(" "))),
+        }
     }
+    Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string() }
+}
+
+/// Công cụ được chọn (`ids` rỗng = cả gói) kèm mọi thứ chúng cần, giữ thứ tự trong gói.
+pub fn with_requirements(all: &[Tool], ids: &[String]) -> Vec<Tool> {
+    let mut want: Vec<&str> = all.iter().filter(|t| ids.is_empty() || ids.contains(&t.id)).map(|t| t.id.as_str()).collect();
+    let mut next = 0;
+    while next < want.len() {
+        if let Some(t) = all.iter().find(|t| t.id == want[next]) {
+            for r in &t.requires {
+                if !want.contains(&r.as_str()) {
+                    want.push(r);
+                }
+            }
+        }
+        next += 1;
+    }
+    all.iter().filter(|t| want.contains(&t.id.as_str())).cloned().collect()
+}
+
+/// Thêm `brew shellenv` vào ~/.zprofile nếu chưa có; nội dung cũ giữ nguyên.
+fn ensure_shellenv(profile: &Path, prefix: &Path) -> std::io::Result<()> {
+    let brew = format!("{}/bin/brew shellenv", prefix.display());
+    let old = match fs::read_to_string(profile) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    if old.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(&brew)) {
+        return Ok(());
+    }
+    let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\n" };
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(profile)?;
+    std::io::Write::write_all(&mut f, format!("{gap}eval \"$({brew})\"\n").as_bytes())
+}
+
+/// Để `docker compose` thấy plugin của Homebrew: thêm thư mục vào `cliPluginsExtraDirs`, giữ nguyên khóa khác.
+fn add_plugin_dir(config: &Path, dir: &str) -> Result<(), String> {
+    let mut json: serde_json::Value = match fs::read(config) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} không phải JSON hợp lệ: {e}", config.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(e.to_string()),
+    };
+    let dirs = json.as_object_mut().ok_or("cấu hình docker không phải đối tượng JSON")?.entry("cliPluginsExtraDirs").or_insert_with(|| serde_json::json!([]));
+    let list = dirs.as_array_mut().ok_or("cliPluginsExtraDirs không phải danh sách")?;
+    if list.iter().any(|d| d == dir) {
+        return Ok(());
+    }
+    list.push(dir.into());
+    let _ = config.parent().map(fs::create_dir_all);
+    fs::write(config, serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Thư mục gốc Homebrew đang dùng (/opt/homebrew hoặc /usr/local).
+fn brew_prefix() -> Option<PathBuf> {
+    find_in(&bin_dirs(), "brew")?.parent()?.parent().map(PathBuf::from)
+}
+
+/// sudo không có Terminal nên hỏi mật khẩu bằng hộp thoại. Mật khẩu đi thẳng tới sudo, app không giữ.
+const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'display dialog \"Kiểm tra Mac cần mật khẩu quản trị của máy để cài Homebrew.\" default answer \"\" with hidden answer with icon caution' -e 'text returned of result'\n";
+
+fn safe_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c))
 }
 
 /// Kiểm cả gói song song vì `codesign` trên app lớn khá chậm.
@@ -417,11 +515,76 @@ impl Installer {
                 self.exec(&t.id, "Đang cài", c, work, 1800, None)?;
             }
             Install::AppStore { .. } => {}
+            Install::Homebrew { url } => self.install_homebrew(t, url, work)?,
+            Install::Brew { formulae } => self.install_brew(t, formulae, work)?,
+            Install::Npm { package } => {
+                if !safe_name(package) {
+                    return Err("tên gói npm không hợp lệ".into());
+                }
+                let npm = find_in(&bin_dirs(), "npm").ok_or("cần cài Node.js trước")?;
+                let mut c = Command::new(npm);
+                c.args(["install", "-g", package]).current_dir(work);
+                self.exec(&t.id, "Đang cài bằng npm", c, work, 1800, None)?;
+            }
         }
         if let (true, Some(app), Some(inside)) = (t.link, &t.app, &t.app_cli) {
             link_cli(&Path::new("/Applications").join(app).join(inside), &home().join(".local/bin"));
         }
         Ok(())
+    }
+
+    fn install_homebrew(&self, t: &Tool, url: &str, work: &Path) -> Result<(), String> {
+        if cfg!(target_arch = "x86_64") {
+            return Err("Homebrew không còn hỗ trợ cài mới trên Mac Intel".into());
+        }
+        let file = work.join("install.sh");
+        self.download(&t.id, url, &file, work)?;
+        let askpass = match std::env::var_os("SUDO_ASKPASS") {
+            Some(given) => PathBuf::from(given),
+            None => {
+                let path = work.join("askpass.sh");
+                fs::write(&path, ASKPASS).and_then(|()| fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700))).map_err(|e| e.to_string())?;
+                path
+            }
+        };
+        let mut c = Command::new("/bin/bash");
+        c.arg(&file).current_dir(work).env("NONINTERACTIVE", "1").env("SUDO_ASKPASS", askpass);
+        // Máy mới còn phải tải Command Line Tools nên cho nhiều thời gian.
+        self.exec(&t.id, "Đang cài Homebrew (có thể hỏi mật khẩu máy)", c, work, 7200, None).map_err(|e| {
+            if e.contains("Need sudo access") {
+                "Cần tài khoản quản trị và đúng mật khẩu máy (hộp thoại bị hủy, sai mật khẩu hoặc tài khoản không phải admin)".into()
+            } else {
+                e
+            }
+        })
+    }
+
+    fn install_brew(&self, t: &Tool, formulae: &[String], work: &Path) -> Result<(), String> {
+        if !formulae.iter().all(|f| safe_name(f)) {
+            return Err("tên formula không hợp lệ".into());
+        }
+        let dirs = bin_dirs();
+        let brew = find_in(&dirs, "brew").ok_or("cần cài Homebrew trước")?;
+        // Chỉ cài cái còn thiếu để không đụng tới bản đang dùng (vd docker của Docker Desktop).
+        let missing: Vec<&String> = formulae.iter().filter(|f| find_in(&dirs, f).is_none()).collect();
+        let (verb, list) = if missing.is_empty() { ("reinstall", formulae.iter().collect()) } else { ("install", missing) };
+        let mut c = Command::new(brew);
+        c.arg(verb).args(list).current_dir(work).env("HOMEBREW_NO_ASK", "1").env("HOMEBREW_NO_ENV_HINTS", "1");
+        self.exec(&t.id, "Đang cài bằng Homebrew", c, work, 3600, None)?;
+        if formulae.iter().any(|f| f == "docker-compose") {
+            let prefix = brew_prefix().ok_or("không tìm thấy Homebrew")?;
+            add_plugin_dir(&home().join(".docker/config.json"), &prefix.join("lib/docker/cli-plugins").display().to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Đã có Homebrew thì bảo đảm Terminal thấy nó.
+    fn after_present(&self, t: &Tool) {
+        if let (Install::Homebrew { .. }, Some(prefix)) = (&t.install, brew_prefix()) {
+            if let Err(e) = ensure_shellenv(&home().join(".zprofile"), &prefix) {
+                self.note(&format!("{}: không ghi được ~/.zprofile: {e}", t.id));
+            }
+        }
     }
 
     /// Cài lần lượt. Một mục hỏng không chặn các mục sau. `checked` báo ngay trạng thái mới của từng mục.
@@ -436,7 +599,12 @@ impl Installer {
             }
             self.set(&t.id, "running", "Đang kiểm…");
             if check(t).state == State::Installed {
+                self.after_present(t);
                 self.set(&t.id, "skipped", "Đã cài — bỏ qua");
+                continue;
+            }
+            if let Some(need) = tools.iter().find(|x| t.requires.contains(&x.id) && check(x).state != State::Installed) {
+                self.set(&t.id, "failed", format!("Chưa cài được: cần {} trước", need.name));
                 continue;
             }
             if let Install::AppStore { id } = &t.install {
@@ -459,6 +627,9 @@ impl Installer {
                 let _ = fs::remove_dir_all(&work);
             }
             let after = check(t);
+            if after.state == State::Installed {
+                self.after_present(t);
+            }
             checked(t, after.clone());
             match (result, after.state) {
                 (Ok(()), State::Installed) => {
@@ -484,23 +655,27 @@ mod tests {
         let files = fs::read_dir(pack_dir().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count();
         assert_eq!(all.len(), files, "có file trong packs/ không đọc được");
         let p = all.iter().find(|p| p.id == "marketing-ai").expect("thiếu gói marketing-ai");
-        assert_eq!(p.tools.len(), 17);
+        assert_eq!(p.tools.len(), 23);
         for t in &p.tools {
             assert!(t.app.is_some() || t.cli.is_some(), "{}", t.id);
             match &t.install {
-                Install::Script { url, .. } => assert!(url.starts_with("https://"), "{}", t.id),
+                Install::Script { url, .. } | Install::Homebrew { url } => assert!(url.starts_with("https://"), "{}", t.id),
+                Install::Brew { formulae } => assert!(t.cli.is_some() && formulae.iter().all(|f| safe_name(f)), "{}", t.id),
+                Install::Npm { package } => assert!(t.cli.is_some() && safe_name(package), "{}", t.id),
                 Install::Sparkle { feed } => assert!(feed.starts_with("https://") && t.app.is_some() && t.team.is_some(), "{}", t.id),
                 Install::AppStore { id } => assert!(id.chars().all(|c| c.is_ascii_digit()), "{}", t.id),
                 _ => assert!(t.app.is_some() && t.team.is_some(), "{}: app tải về phải ghim chữ ký", t.id),
             }
             assert!(t.app_cli.is_none() || t.app.is_some(), "{}", t.id);
+            let at = |id: &str| p.tools.iter().position(|x| x.id == id);
+            assert!(t.requires.iter().all(|r| at(r).is_some_and(|i| i < at(&t.id).unwrap())), "{}: thứ cần trước phải đứng trước", t.id);
 
         }
     }
 
     #[test]
     fn missing_and_broken_are_never_installed() {
-        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), team: None, app_cli: None, link: false, note: None, install: Install::AppStore { id: "1".into() } };
+        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), probes: vec![], requires: vec![], team: None, app_cli: None, link: false, note: None, install: Install::AppStore { id: "1".into() } };
         assert_eq!(check(&tool(Some("Khong Co.app"), None)).state, State::Missing);
         assert_eq!(check(&tool(None, Some("khong-co-lenh-nay"))).state, State::Missing);
         let dir = std::env::temp_dir().join(format!("kt-app-{}/X.app/Contents", std::process::id()));
@@ -516,6 +691,62 @@ mod tests {
         assert_eq!(cask_source(&j, false, 26).unwrap(), ("https://a/arm.dmg".into(), Some("abc".into())));
         assert_eq!(cask_source(&j, true, 26).unwrap(), ("https://a/intel.dmg".into(), None));
         assert!(cask_source(&j, false, 13).is_err());
+    }
+
+    #[test]
+    fn every_listed_command_must_work() {
+        let dir = std::env::temp_dir().join(format!("kt-bin-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        };
+        let dirs = [dir.clone()];
+        let probes = ["a -version".to_string(), "b --version".to_string()];
+        assert_eq!(check_cli("a", &probes, &dirs).state, State::Missing);
+        script("a", "[ \"$1\" = -version ] && echo 'a version 8.0 Copyright x'");
+        let half = check_cli("a", &probes, &dirs);
+        assert_eq!((half.state, half.detail.contains("b")), (State::Broken, true));
+        script("b", "echo 1.2.3");
+        let ok = check_cli("a", &probes, &dirs);
+        assert_eq!((ok.state, ok.version.as_str()), (State::Installed, "a version 8.0 · b 1.2.3"));
+        script("b", "exit 1");
+        assert_eq!(check_cli("a", &probes, &dirs).state, State::Broken);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn choosing_a_tool_brings_what_it_needs_first() {
+        let all = packs().into_iter().find(|p| p.id == "marketing-ai").unwrap().tools;
+        let ids = |want: &str| with_requirements(&all, &[want.to_string()]).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids("hyperframes"), ["brew", "node", "hyperframes"]);
+        assert_eq!(ids("uv"), ["uv"]);
+        assert_eq!(with_requirements(&all, &[]).len(), all.len());
+    }
+
+    #[test]
+    fn shell_profile_and_docker_config_keep_what_was_there() {
+        let dir = std::env::temp_dir().join(format!("kt-cfg-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let profile = dir.join(".zprofile");
+        fs::write(&profile, "export A=1").unwrap();
+        for _ in 0..2 {
+            ensure_shellenv(&profile, Path::new("/opt/homebrew")).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&profile).unwrap(), "export A=1\neval \"$(/opt/homebrew/bin/brew shellenv)\"\n");
+
+        let config = dir.join("config.json");
+        fs::write(&config, r#"{"auths":{"x":{}}}"#).unwrap();
+        for _ in 0..2 {
+            add_plugin_dir(&config, "/p").unwrap();
+        }
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        assert_eq!(v, json!({"auths":{"x":{}}, "cliPluginsExtraDirs":["/p"]}));
+        fs::write(&config, "hỏng").unwrap();
+        assert!(add_plugin_dir(&config, "/p").is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), "hỏng");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

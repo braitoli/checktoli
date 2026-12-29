@@ -23,6 +23,18 @@
     {"id": "muse", "name": "Muse", "app": "Muse.app", "team": "V9WTTPBFK9",
      "install": {"type": "sparkle", "feed": "https://www.facebook.com/endo/release/appcast.xml?channel=production"}},
     {"id": "pdfgear", "name": "PDFgear", "app": "PDFgear.app", "team": "HFJS6TAVDF", "install": {"type": "appstore", "id": "6469021132"}},
-    {"id": "scroll-reverser", "name": "Scroll Reverser", "app": "Scroll Reverser.app", "team": "6W6K75YWQ9", "install": {"type": "cask", "token": "scroll-reverser"}}
+    {"id": "scroll-reverser", "name": "Scroll Reverser", "app": "Scroll Reverser.app", "team": "6W6K75YWQ9", "install": {"type": "cask", "token": "scroll-reverser"}},
+    {"id": "brew", "name": "Homebrew", "cli": "brew", "note": "Mở cửa sổ Terminal mới để dùng lệnh brew",
+     "install": {"type": "homebrew", "url": "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"}},
+    {"id": "node", "name": "Node.js + npm", "cli": "node", "probes": ["node --version", "npm --version"], "requires": ["brew"],
+     "install": {"type": "brew", "formulae": ["node"]}},
+    {"id": "ffmpeg", "name": "FFmpeg + ffprobe", "cli": "ffmpeg", "probes": ["ffmpeg -version", "ffprobe -version"], "requires": ["brew"],
+     "install": {"type": "brew", "formulae": ["ffmpeg"]}},
+    {"id": "uv", "name": "uv (Python)", "cli": "uv", "install": {"type": "script", "url": "https://astral.sh/uv/install.sh"}},
+    {"id": "docker", "name": "Docker + Colima", "cli": "docker", "probes": ["docker --version", "docker-compose version", "colima version"], "requires": ["brew"],
+     "note": "Chạy colima start để bật máy ảo trước khi dùng docker",
+     "install": {"type": "brew", "formulae": ["docker", "docker-compose", "colima"]}},
+    {"id": "hyperframes", "name": "HyperFrames CLI", "cli": "hyperframes", "requires": ["node"],
+     "install": {"type": "npm", "package": "hyperframes"}}
   ]
 }

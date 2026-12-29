@@ -11,16 +11,20 @@ NHẬN MÁY / HỎI LẠI NƠI BÁN / KHÔNG NHẬN MÁY), giải mã thị trư
 ## Cài đặt gói công cụ
 
 Nút **Cài đặt gói công cụ** ở màn hình đầu (hoặc mục **Gói công cụ** ở thanh bên). Đây là phần duy nhất cần mạng và ghi lên máy,
-chỉ dùng cho **máy của mình**, không dùng trên máy người bán. Gói **Marketing + AI Agent** (17 công cụ):
+chỉ dùng cho **máy của mình**, không dùng trên máy người bán. Gói **Marketing + AI Agent** (23 công cụ, gồm Homebrew, Node.js, FFmpeg, uv, Docker + Colima, HyperFrames):
 
 - Mỗi công cụ được kiểm trước: app đúng chữ ký nhà phát hành và còn nguyên vẹn, lệnh `--version` chạy được. Đang lành thì bỏ qua, không cài lại.
-- **Cài toàn bộ gói** tải thẳng từ nhà phát hành (không cần Homebrew, Xcode hay Apple ID), kiểm chữ ký và Gatekeeper rồi mới chép vào `/Applications`.
+- **Cài toàn bộ gói** tải các app thẳng từ nhà phát hành (không cần Apple ID), kiểm chữ ký và Gatekeeper rồi mới chép vào `/Applications`.
+- **Homebrew** cài bằng bộ cài chính thức; macOS hiện hộp thoại hỏi mật khẩu quản trị (mật khẩu đi thẳng tới `sudo`, app không lưu). Dòng `brew shellenv` được thêm vào `~/.zprofile`.
+  Homebrew không còn hỗ trợ cài mới trên **Mac Intel**: máy Intel chưa có sẵn brew thì Node.js, FFmpeg, Docker, HyperFrames không cài được (uv vẫn cài được).
+- Chọn một mục cần thứ khác (vd HyperFrames cần Node.js, Homebrew) thì app tự cài thứ cần trước.
+- **Docker + Colima**: chạy `colima start` trước khi dùng `docker`.
 - **PDFgear** chỉ có trên App Store: đăng nhập Apple ID rồi bấm **Mở App Store**. macOS thường không cho app đọc trạng thái đăng nhập (cần Full Disk Access), khi đó app chỉ nhắc.
 - **Shear** (mã nguồn mở, thay Command X; cần macOS 14): mở một lần rồi cấp quyền Accessibility và Input Monitoring.
 - Nhật ký: `~/Library/Logs/KiemTraMac/install.log`.
 
 Thêm gói mới: tạo `packs/<tên>.json` cùng cấu trúc với [packs/marketing-ai.json](packs/marketing-ai.json) (ví dụ `tester.json`, `dev.json`); app tự nhận, `cargo test` kiểm file hợp lệ.
-App tải về bắt buộc ghi `team` (TeamIdentifier chữ ký Apple). Kiểu cài: `cask` (danh mục Homebrew), `url` (DMG/ZIP), `sparkle` (appcast của hãng), `script` (bộ cài dòng lệnh chính thức), `appstore`.
+App tải về bắt buộc ghi `team` (TeamIdentifier chữ ký Apple). Kiểu cài: `cask` (danh mục Homebrew), `url` (DMG/ZIP), `sparkle` (appcast của hãng), `homebrew`, `brew` (formula), `npm`, `script` (bộ cài dòng lệnh chính thức), `appstore`.
 
 ## Tải về (làm trên máy của mình)
 

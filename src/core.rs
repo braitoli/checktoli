@@ -135,7 +135,7 @@ impl App {
         let app = self.clone();
         std::thread::spawn(move || {
             let os = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).and_then(|v| v.split('.').next()?.trim().parse().ok()).unwrap_or(0);
-            let chosen: Vec<_> = pack.tools.iter().filter(|t| ids.is_empty() || ids.contains(&t.id)).cloned().collect();
+            let chosen = tools::with_requirements(&pack.tools, &ids);
             let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
             // Cập nhật từng dòng ngay khi xong, không đợi cả lượt.
             app.installer.run(&chosen, os, &|t, check| {
