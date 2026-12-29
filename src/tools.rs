@@ -278,7 +278,8 @@ impl Installer {
         c.arg(source).arg(&staged);
         let done = self.exec(&t.id, "Đang chép vào Applications", c, work, 900, None).and_then(|()| {
             self.set(&t.id, "running", "Đang kiểm chữ ký…");
-            if !ran_ok("/usr/bin/codesign", &["--verify", "--deep", "--strict"], &staged) {
+            // Không dùng `--strict`: nó loại cả app đã công chứng chỉ vì còn thuộc tính Finder trong DMG (ego lite).
+            if !ran_ok("/usr/bin/codesign", &["--verify", "--deep"], &staged) {
                 return Err("chữ ký của app không hợp lệ".into());
             }
             if !ran_ok("/usr/sbin/spctl", &["--assess", "--type", "execute"], &staged) {
