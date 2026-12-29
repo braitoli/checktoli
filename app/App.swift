@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 740),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Kiểm tra Mac"
+        window.title = "Checktoli"
         window.contentView = NSHostingView(rootView: RootView().environmentObject(model))
         window.contentMinSize = NSSize(width: 900, height: 620)
         window.isReleasedWhenClosed = false
@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             top.submenu = sub
             main.addItem(top)
         }
-        add("Kiểm tra Mac", [("Thoát Kiểm tra Mac", #selector(NSApplication.terminate(_:)), "q")])
+        add("Checktoli", [("Thoát Checktoli", #selector(NSApplication.terminate(_:)), "q")])
         add("Sửa", [("Cắt", #selector(NSText.cut(_:)), "x"), ("Sao chép", #selector(NSText.copy(_:)), "c"),
                     ("Dán", #selector(NSText.paste(_:)), "v"), ("Chọn tất cả", #selector(NSText.selectAll(_:)), "a")])
         add("Cửa sổ", [("Thu nhỏ", #selector(NSWindow.miniaturize(_:)), "m"), ("Đóng", #selector(NSWindow.performClose(_:)), "w")])

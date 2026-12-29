@@ -95,7 +95,7 @@ pub struct Installer {
 }
 
 pub fn log_path() -> PathBuf {
-    home().join("Library/Logs/KiemTraMac/install.log")
+    home().join("Library/Logs/Checktoli/install.log")
 }
 
 /// Chỉ đọc định nghĩa gói nằm trong app (chúng quyết định lệnh nào được chạy).
@@ -279,7 +279,7 @@ fn brew_prefix() -> Option<PathBuf> {
 }
 
 /// sudo không có Terminal nên hỏi mật khẩu bằng hộp thoại. Mật khẩu đi thẳng tới sudo, app không giữ.
-const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'display dialog \"Kiểm tra Mac cần mật khẩu quản trị của máy để cài Homebrew.\" default answer \"\" with hidden answer with icon caution' -e 'text returned of result'\n";
+const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'display dialog \"Checktoli cần mật khẩu quản trị của máy để cài Homebrew.\" default answer \"\" with hidden answer with icon caution' -e 'text returned of result'\n";
 
 fn safe_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c))
@@ -468,7 +468,7 @@ impl Installer {
         }
         let dir = PathBuf::from("/Applications");
         // Chép vào thư mục ẩn nhưng giữ nguyên tên app: đổi tên bundle làm `codesign` báo Muse "not signed at all".
-        let staging = dir.join(format!(".kiemtramac-{}", std::process::id()));
+        let staging = dir.join(format!(".checktoli-{}", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| format!("không ghi được vào /Applications: {e}"))?;
         let staged = staging.join(app);
@@ -632,7 +632,7 @@ impl Installer {
                 self.set(&t.id, "manual", msg);
                 continue;
             }
-            let work = std::env::temp_dir().join(format!("kiemtramac-cai-{}-{}", std::process::id(), t.id));
+            let work = std::env::temp_dir().join(format!("checktoli-cai-{}-{}", std::process::id(), t.id));
             let _ = fs::remove_dir_all(&work);
             let result = fs::create_dir_all(&work).map_err(|e| e.to_string()).and_then(|()| self.install_one(t, os_major, &work));
             // Không xóa nếu DMG còn gắn, tránh đụng vào ổ đang mở.

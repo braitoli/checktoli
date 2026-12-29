@@ -1,4 +1,4 @@
-//! Lõi Rust của KiemTraMac. Giao diện SwiftUI gọi qua hai hàm C: `kt_call` và `kt_free`.
+//! Lõi Rust của Checktoli. Giao diện SwiftUI gọi qua hai hàm C: `kt_call` và `kt_free`.
 pub mod collect;
 pub mod core;
 pub mod fixtures;
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn kt_call(path: *const c_char, body: *const c_char) -> *m
     // Dữ liệu giả lập không được ghi lẫn vào báo cáo thật.
     let fixture = body["fixture"].as_str().is_some_and(|f| !f.is_empty());
     let app = APP.get_or_init(|| {
-        core::App::new(if fixture { std::env::temp_dir().join("kiemtramac-gia-lap") } else { report_dir::report_dir() })
+        core::App::new(if fixture { std::env::temp_dir().join("checktoli-gia-lap") } else { report_dir::report_dir() })
     });
     CString::new(app.handle(&path, body).to_string()).unwrap_or_default().into_raw()
 }

@@ -45,7 +45,7 @@ struct ToolsView: View {
                           : "macOS không cho app xem bạn đã đăng nhập App Store chưa. Với mục App Store: đăng nhập Apple ID trong App Store trước.", systemImage: "person.crop.circle.badge.exclamationmark")
                         .foregroundColor(.orange)
                 }
-                Text("Nhật ký cài đặt: ~/Library/Logs/KiemTraMac/install.log").font(.caption).foregroundColor(.secondary).textSelection(.enabled)
+                Text("Nhật ký cài đặt: ~/Library/Logs/Checktoli/install.log").font(.caption).foregroundColor(.secondary).textSelection(.enabled)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(tools) { t in

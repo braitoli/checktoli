@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-const BUNDLE_ID: &str = "com.braitoli.kiemtramac";
+const BUNDLE_ID: &str = "com.braitoli.checktoli";
 
 pub struct App {
     dir: PathBuf,

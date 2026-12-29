@@ -1,6 +1,6 @@
 //! Bản dòng lệnh để kiểm thử lõi, không nằm trong app:
-//! `kiemtramac-cli [--fixture TÊN] [--serial S] [--made MM/YYYY] [--out DIR] [--load PHÚT]`
-use kiemtramac::{collect::Expect, fixtures, model, report_dir, session::Session, stress};
+//! `checktoli [--fixture TÊN] [--serial S] [--made MM/YYYY] [--out DIR] [--load PHÚT]`
+use checktoli::{collect::Expect, fixtures, model, report_dir, session::Session, stress};
 use std::path::PathBuf;
 use std::sync::Arc;
 

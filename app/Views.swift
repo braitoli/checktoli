@@ -76,7 +76,7 @@ struct StartView: View {
         ScrollView {
             VStack(spacing: 18) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 76, height: 76)
-                Text("Kiểm tra Mac").font(.largeTitle.bold())
+                Text("Checktoli").font(.largeTitle.bold())
                 Text("Phần kiểm tra chỉ đọc, không cần mạng, không gửi dữ liệu đi đâu.").foregroundColor(.secondary)
                 Card {
                     if let d = model.detected {

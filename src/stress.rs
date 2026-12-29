@@ -347,7 +347,7 @@ pub fn disk_speed(job: &Arc<Job>, mib: usize, caps: &Caps, nvme: bool, spinning:
 }
 
 fn measure(job: &Job, mib: usize) -> std::io::Result<(f64, f64, bool)> {
-    let path = std::env::temp_dir().join(format!("kiemtramac-{}.tmp", std::process::id()));
+    let path = std::env::temp_dir().join(format!("checktoli-{}.tmp", std::process::id()));
     let mut f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
     std::fs::remove_file(&path)?;
     unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) };
@@ -401,6 +401,6 @@ mod tests {
         let job = Arc::new(Job::default());
         let (w, r, same) = measure(&job, 16).unwrap();
         assert!(w > 0.0 && r > 0.0 && same);
-        assert!(!std::env::temp_dir().join(format!("kiemtramac-{}.tmp", std::process::id())).exists());
+        assert!(!std::env::temp_dir().join(format!("checktoli-{}.tmp", std::process::id())).exists());
     }
 }
