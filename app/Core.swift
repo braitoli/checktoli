@@ -21,6 +21,7 @@ struct Report: Decodable {
     var verdictKey: String?
     var newMac: Bool?
     var reasons: [String]?
+    var advisory: String?
     var busy: Bool?
     var log: String?
     var dir: String?

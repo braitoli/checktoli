@@ -27,6 +27,8 @@ with a report you can keep. The inspection is read-only, needs no network and se
 Run it from a USB stick at the seller's place. The verdict is **OK TO BUY**, **NEGOTIATE**, **DO NOT BUY** or **NOT ENOUGH DATA TO DECIDE**.
 
 - **Locks and ownership:** iCloud Activation Lock, MDM and company enrollment (ADE), tricks that hide them, System Integrity Protection, boot security.
+- **Preliminary MDM / bypass result:** enrollment status, configuration profiles, blocked Apple servers, disabled enrollment services, boot arguments and
+  management agents, without a password. If it passes, Checktoli advises the final proof: erase and reactivate over your own network before paying.
 - **Battery, storage and errors:** health and cycle count, SSD wear and data written, kernel panics, crash reports.
 - **Reset or swapped parts:** cross-checks power-on hours, cycles, data written and the model's release date. See [what can and cannot be detected](docs/RESET-COUNTERS.md).
 - **Stress test:** CPU, GPU, memory, drive speed, temperature and fan.

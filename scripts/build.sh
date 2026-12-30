@@ -24,7 +24,7 @@ strip -x "$app/Contents/MacOS/checktoli"
 cp scripts/Info.plist "$app/Contents/Info.plist"
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp -R packs scripts/lproj/*.lproj "$app/Contents/Resources/"
-cp GUIDE.md "$out/"
+cp GUIDE.md LICENSE "$out/"
 rm -rf dist/obj
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

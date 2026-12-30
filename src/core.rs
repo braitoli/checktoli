@@ -47,6 +47,7 @@ impl App {
                 "label": i.status.label(), "value": i.value, "note": Session::note_of(i), "hint": i.note, "critical": i.critical, "manual": manual.contains(&i.id),
                 "byHand": i.value == t(crate::session::BY_HAND_NA)})).collect::<Vec<_>>(),
             "verdict": v.label_for(s.expect.new_mac == "1"), "newMac": s.expect.new_mac == "1", "verdictKey": v, "reasons": reasons,
+            "advisory": crate::session::advisory(&s.items, s.expect.new_mac == "1"),
             "busy": self.busy.load(Relaxed), "log": *self.job.log.lock().unwrap(), "dir": self.dir.to_string_lossy(),
         })
     }
@@ -324,6 +325,7 @@ impl App {
                 s.put(item(format!("2. {}", t("Locks")), "firmware", t("Firmware password (Intel)"), st, f.clone(), t("If it is on, the seller must remove it before you pay.")));
             }
             s.mark("dep_server", dep, &first.chars().take(160).collect::<String>());
+            crate::session::preliminary_mdm(&mut s.items);
             if !panics.is_empty() {
                 s.put(item(format!("6. {}", t("Error history")), "panics", t("Kernel panic / GPU restart"), if panics.len() >= 3 { Fail } else { Warn },
                     tr!("{0} files: {1}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), t("Read with administrator rights.")));

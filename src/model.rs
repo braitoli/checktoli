@@ -103,7 +103,8 @@ pub fn verdict(items: &[Item]) -> (Verdict, Vec<String>) {
     let pick = |f: &dyn Fn(&Item) -> bool| -> Vec<String> {
         items
             .iter()
-            .filter(|i| f(i))
+            // The preliminary MDM result only sums up other items.
+            .filter(|i| i.id != "mdm_prelim" && f(i))
             .map(|i| if i.value.is_empty() { i.title.clone() } else { format!("{}: {}", i.title, i.value) })
             .collect()
     };

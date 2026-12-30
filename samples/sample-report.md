@@ -1,19 +1,20 @@
 # Used Mac inspection report
 
 MacBook Air (13-inch, M3, 2024) · Apple M3 · 16 GB RAM · Mac15,12 · macOS 15.0  
-Serial: **SAMPLE-AIR** · Checked at 2026-12-29 23:08
+Serial: **SAMPLE-AIR** · Checked at 2026-12-30 11:14
 
 ## NOT ENOUGH DATA TO DECIDE
 
 - [NOT CHECKED, REQUIRED] Signed out of iCloud
-- [NOT CHECKED, REQUIRED] Erase + re-activate without any lock or MDM prompt
 - [NOT CHECKED, REQUIRED] Exterior, screws, pry marks, liquid damage
 - [NOT CHECKED, REQUIRED] CPU under load
 - [NOT CHECKED, REQUIRED] Memory test
 - [NOT CHECKED, REQUIRED] Keyboard (every key)
 - [NOT CHECKED, REQUIRED] Display (dead pixels, light bleed, uniformity)
 
-Passed 22 · Warnings 0 · Failed 0 · Not checked 25
+> ⚠️ Preliminary MDM check passed, but to be 100% sure against offline Setup-Assistant bypass on a used Mac, erase & reactivate over your own Wi-Fi/4G before paying.
+
+Passed 24 · Warnings 0 · Failed 0 · Not checked 25
 
 ## 1. Identification
 
@@ -30,13 +31,15 @@ Passed 22 · Warnings 0 · Failed 0 · Not checked 25
 
 | Status | Item | Result |
 |---|---|---|
+| PASS | Preliminary MDM / bypass check | Passed: no MDM or bypass signs found |
 | PASS | Activation Lock \* | Off |
 | PASS | Remote management MDM/DEP (on this Mac) \* | DEP: No, MDM: No — This only reflects what is installed now. Only erasing and re-activating proves the serial belongs to no organization. |
 | PASS | /etc/hosts blocking Apple servers \* | Not blocked |
 | PASS | macOS MDM enrollment services disabled | No |
+| PASS | Configuration profiles | none |
 | FOR INFO | Added background services | none |
 | NOT CHECKED | Signed out of iCloud \* | System Settings (System Preferences): it must show the Apple Account / Apple ID sign-in button. Do not look at account names. |
-| NOT CHECKED | Erase + re-activate without any lock or MDM prompt \* | DO THIS LAST (erasing removes the logs). System Settings > General > Transfer or Reset > Erase All Content and Settings; activate over Wi-Fi: no Remote Management screen and no previous owner's account requested. |
+| NOT CHECKED | Erase + re-activate without any lock or MDM prompt | DO THIS LAST (erasing removes the logs). System Settings > General > Transfer or Reset > Erase All Content and Settings; activate over Wi-Fi: no Remote Management screen and no previous owner's account requested. |
 | NOT CHECKED | Ask Apple's server whether an organization owns this serial (admin password and network needed) | Choose "Advanced check". |
 
 ## 3. Security, parts, condition
