@@ -14,3 +14,7 @@ Giao diện có 10 ngôn ngữ, mặc định tiếng Anh: chọn **Tiếng Vi�
 
 App chưa được Apple công chứng: chạy `xattr -cr <thư-mục-app>` trước khi mang đi, hoặc vào
 **Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Vẫn mở**.
+
+## Giấy phép
+
+[MIT License](LICENSE) © 2026 Braitoli JSC
