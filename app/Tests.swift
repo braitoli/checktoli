@@ -24,7 +24,7 @@ struct TestSheet: View {
             HStack {
                 Button(L("Close")) { model.test = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if !item.critical { Button(L("Not on this Mac")) { done("na") } }
+                if !item.critical && item.id != "erase" { Button(L("Not on this Mac")) { done("na") } }
                 Button { done("fail") } label: { Label(L("Fail"), systemImage: "xmark.octagon.fill") }
                 Button { done("warn") } label: { Label(L("Warning"), systemImage: "exclamationmark.triangle.fill") }
                 Button { done("pass") } label: { Label(L("Pass"), systemImage: "checkmark.circle.fill") }.disabled(!canPass)

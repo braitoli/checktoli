@@ -143,7 +143,7 @@ pub fn pending_items(c: &Caps) -> Vec<Item> {
         if let Some((_, why)) = absent.iter().find(|(id, _)| *id == i.id) {
             (i.status, i.value, i.note) = (Na, t(why), String::new());
         }
-        i.critical = matches!(i.id.as_str(), "icloud" | "erase" | "memory" | "cpu" | "screen" | "exterior" | "keyboard");
+        i.critical = matches!(i.id.as_str(), "icloud" | "memory" | "cpu" | "screen" | "exterior" | "keyboard");
     }
     v
 }
@@ -222,7 +222,7 @@ pub fn merge(new: Vec<Item>, old: &[Item]) -> Vec<Item> {
             match old.iter().find(|o| o.id == n.id && o.status != NotChecked) {
                 Some(o) => {
                     let note = if o.note.is_empty() { n.note } else { o.note.clone() };
-                    Item { note, old: true, group: n.group, title: n.title, ..o.clone() }
+                    Item { note, old: true, group: n.group, title: n.title, critical: n.critical, ..o.clone() }
                 }
                 None => n,
             }
@@ -278,8 +278,8 @@ impl Session {
 
     /// Người kiểm chấm một mục.
     pub fn mark(&mut self, id: &str, status: Status, value: &str) {
-        // Mục bắt buộc không được gạt đi bằng "máy không có".
-        if let Some(i) = self.items.iter_mut().find(|i| i.id == id && !(i.critical && status == Status::Na)) {
+        // Mục bắt buộc không được gạt đi bằng "máy không có". Erasing is optional, but every Mac can be erased.
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id && !((i.critical || i.id == "erase") && status == Status::Na)) {
             i.status = status;
             i.value = if status == Status::Na { t(BY_HAND_NA) } else { value.to_string() };
             i.old = false;
@@ -466,6 +466,18 @@ mod tests {
         assert_eq!(of(&scan(&|r| r.profiles = Some(vec!["Corp".into()])), "mdm_prelim"), Warn);
         assert_eq!(of(&scan(&|r| r.launch_items = Some(vec!["com.jamf.management.daemon".into()])), "mdm_prelim"), Warn);
         assert_eq!(of(&scan(&|r| r.profiles = None), "mdm_prelim"), NotChecked);
+    }
+
+    #[test]
+    fn a_used_mac_can_be_ok_to_buy_before_it_is_erased() {
+        let mut items = Session::from_raw(crate::fixtures::raw("air").unwrap(), Expect::default(), Path::new("/nonexistent")).items;
+        for i in items.iter_mut().filter(|i| i.critical && i.status == NotChecked) {
+            i.status = Pass;
+        }
+        assert_eq!(verdict(&items).0, Verdict::Buy);
+        assert!(advisory(&items, false).is_some());
+        items.iter_mut().find(|i| i.id == "erase").unwrap().status = Fail;
+        assert_eq!(verdict(&items).0, Verdict::DoNotBuy);
     }
 
     #[test]

@@ -40,7 +40,7 @@ These steps are for Apple Silicon. On Intel Macs the app shows the matching keys
 | **DO NOT BUY** | Something failed. For Activation Lock, the seller can sign out of iCloud and turn off Find My, then you scan again. |
 | **NEGOTIATE** | No failures but warnings: ask for a discount or walk away. |
 | **NOT ENOUGH DATA TO DECIDE** | A required item (*) is still unchecked, even if there are warnings. |
-| **OK TO BUY** | Required items passed with no failure or warning. Still look at what is listed as not checked. |
+| **OK TO BUY** | Required items passed with no failure or warning. Still look at what is listed as not checked. On a used Mac, erasing and reactivating is not required for this result but is strongly advised before paying. |
 
 ## Reset counters and swapped parts
 
