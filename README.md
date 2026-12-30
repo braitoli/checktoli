@@ -9,6 +9,7 @@
 ![macOS 12+](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple)
 ![Universal](https://img.shields.io/badge/universal-Apple%20Silicon%20%2B%20Intel-blue)
 ![10 languages](https://img.shields.io/badge/languages-10-brightgreen)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 English · [Tiếng Việt](README.vi.md)
 
@@ -120,3 +121,7 @@ Test-only environment variables: `KT_FIXTURE=air|mini|studio|imac|t2|intel|hdd|u
 `KT_AUTOSTART=1`, `KT_SET_LANG=vi,ja`, `KT_SCREEN=tools`, `KT_SECTION`, `KT_REDACT=1` (hides serial numbers).
 
 Changes go through pull requests; CI on a macOS runner runs the tests, clippy and the build.
+
+## License
+
+[MIT License](LICENSE) © 2026 Braitoli JSC
