@@ -153,9 +153,47 @@ pub const BY_HAND_NA: &str = k!("inspector confirmed this Mac does not have it")
 
 /// Mục phụ thuộc trạng thái hiện tại: không bao giờ lấy lại từ lần chạy trước.
 const ALWAYS_FRESH: &[&str] = &[
-    "activation_lock", "mdm", "hosts", "mdm_block", "third_party", "model", "chip", "ram", "ssd_size", "serial",
+    "activation_lock", "mdm", "hosts", "mdm_block", "mdm_prelim", "config_profiles", "third_party", "model", "chip", "ram", "ssd_size", "serial",
     "secure_boot", "sip", "ssv", "kext", "dev_mdm", "gatekeeper", "boot_args", "condition", "ssd_temp",
 ];
+
+/// Names that mark a device-management agent among the added background services.
+const MDM_AGENTS: [&str; 10] = ["jamf", "mosyle", "kandji", "intune", "addigy", "hexnode", "simplemdm", "jumpcloud", "meraki", "airwatch"];
+
+/// One result for everything that can be checked for MDM and bypass tricks before the Mac is erased.
+/// Built from the other items, so it is redone whenever one of them changes.
+pub fn preliminary_mdm(items: &mut Vec<Item>) {
+    const PARTS: [&str; 7] = ["mdm", "hosts", "mdm_block", "config_profiles", "boot_args", "dev_mdm", "dep_server"];
+    // Without these the check cannot pass; the others only count against it.
+    const NEEDED: [&str; 5] = ["mdm", "hosts", "mdm_block", "config_profiles", "boot_args"];
+    items.retain(|i| i.id != "mdm_prelim");
+    let Some(at) = items.iter().position(|i| i.id == "mdm") else { return };
+    let group = items[at].group.clone();
+    let agent = |i: &Item| i.id == "third_party" && MDM_AGENTS.iter().any(|a| i.value.to_lowercase().contains(a));
+    let titles = |f: &dyn Fn(&Item) -> bool| items.iter().filter(|i| f(i)).map(|i| i.title.clone()).collect::<Vec<_>>().join("; ");
+    let failed = titles(&|i| PARTS.contains(&i.id.as_str()) && i.status == Fail);
+    let warned = titles(&|i| (PARTS.contains(&i.id.as_str()) && i.status == Warn) || agent(i));
+    let unread = titles(&|i| NEEDED.contains(&i.id.as_str()) && i.status == NotChecked);
+    let complete = NEEDED.iter().all(|id| items.iter().any(|i| i.id == *id));
+    let (status, value) = if !failed.is_empty() {
+        (Fail, tr!("Failed: {0}", failed))
+    } else if !warned.is_empty() {
+        (Warn, tr!("Look at: {0}", warned))
+    } else if !unread.is_empty() || !complete {
+        (NotChecked, tr!("Incomplete: {0}", unread))
+    } else {
+        (Pass, t("Passed: no MDM or bypass signs found"))
+    };
+    let start = items.iter().position(|i| i.group == group).unwrap_or(at);
+    items.insert(start, item(group, "mdm_prelim", t("Preliminary MDM / bypass check"), status, value, ""));
+}
+
+/// What to do next on a used Mac whose preliminary check passed. Advice, not a finding.
+pub fn advisory(items: &[Item], new_mac: bool) -> Option<String> {
+    let is = |id: &str| items.iter().any(|i| i.id == id && i.status == Pass);
+    (!new_mac && is("mdm_prelim") && !is("erase"))
+        .then(|| t("Preliminary MDM check passed, but to be 100% sure against offline Setup-Assistant bypass on a used Mac, erase & reactivate over your own Wi-Fi/4G before paying."))
+}
 
 /// The leading date of an "erased on" value, if it has one.
 fn date_of(value: &str) -> Option<String> {
@@ -223,6 +261,7 @@ impl Session {
         let extra: Vec<Item> = pending_items(&s.caps).into_iter().filter(|p| !items.iter().any(|i| i.id == p.id)).collect();
         items.extend(extra);
         s.items = merge(items, old.map(|o| o.items).unwrap_or_default().as_slice());
+        preliminary_mdm(&mut s.items);
         s
     }
 
@@ -286,6 +325,7 @@ impl Session {
         json["language"] = lang.into();
         json["verdict"] = v.label_for(self.new_mac()).into();
         json["reasons"] = reasons.into();
+        json["advisory"] = advisory(&self.items, self.new_mac()).into();
         i18n::render_json(&mut json, lang);
         Ok(json)
     }
@@ -326,6 +366,9 @@ impl Session {
         );
         for r in &reasons {
             out += &format!("- {}\n", md(r));
+        }
+        if let Some(a) = advisory(&self.items, self.new_mac()) {
+            out += &format!("\n> ⚠️ {}\n", md(&a));
         }
         out += &format!("\n{}\n", md(&self.summary_line()));
         let mut group = "";
@@ -368,6 +411,7 @@ impl Session {
 body{{font:13px/1.45 -apple-system,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1f2328}}
 .v{{border:3px solid {color};border-radius:10px;padding:12px 16px}} .v h2{{color:{color};margin:0 0 6px}}
 table{{border-collapse:collapse;width:100%;margin-top:14px}} td,th{{border-bottom:1px solid #d0d7de;padding:5px 8px;text-align:left;vertical-align:top}}
+.adv{{border:2px solid #b54708;background:#fff8e6;border-radius:8px;padding:10px 14px}}
 th{{background:#f6f8fa}} td.s{{white-space:nowrap}} small{{display:block;color:#656d76}}
 b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606a;border:1px dashed #8c959f;padding:0 4px}} b.a{{color:#8c959f}} b.i{{color:#0969da}}
 @media print{{body{{margin:0}} tr{{break-inside:avoid}} *{{-webkit-print-color-adjust:exact}}}}
@@ -375,12 +419,14 @@ b.p{{color:#1a7f37}} b.w{{color:#b54708}} b.f{{color:#b42318}} b.n{{color:#57606
 <p>{machine}<br>{serial_word}: <b>{serial}</b> · {at}</p>
 <div class=v><h2>{verdict}</h2><ul>{reasons}</ul>
 <p>{summary}</p></div>
+{advice}
 <table>{rows}</table>
 <p><small>{footnotes}</small></p></html>"#,
             heading = r(&self.heading()),
             stem = r(&self.stem()), machine = r(&self.machine), serial_word = r(&t("Serial")), serial = r(&self.serial_read), at = r(&tr!("Checked at {0}", self.checked_at)),
             verdict = r(&v.label_for(self.new_mac())),
             reasons = reasons.iter().map(|x| format!("<li>{}</li>", r(x))).collect::<String>(),
+            advice = advisory(&self.items, self.new_mac()).map(|a| format!("<p class=adv>⚠️ {}</p>", r(&a))).unwrap_or_default(),
             summary = r(&self.summary_line()), footnotes = r(&self.footnotes()),
         )
     }
@@ -393,6 +439,33 @@ mod tests {
 
     fn session(items: Vec<Item>) -> Session {
         Session { items, serial_read: "X".into(), machine: "<m>".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn preliminary_mdm_result_and_advice() {
+        let scan = |change: &dyn Fn(&mut collect::Raw)| {
+            let mut raw = crate::fixtures::raw("air").unwrap();
+            change(&mut raw);
+            Session::from_raw(raw, Expect::default(), Path::new("/nonexistent")).items
+        };
+        let of = |v: &[Item], id: &str| v.iter().find(|i| i.id == id).unwrap().status;
+        let mut clean = scan(&|_| {});
+        assert_eq!(of(&clean, "mdm_prelim"), Pass);
+        let text = advisory(&clean, false).unwrap();
+        assert!(i18n::render(&text, "en").contains("erase & reactivate over your own Wi-Fi/4G before paying"));
+        assert!(advisory(&clean, true).is_none());
+        clean.iter_mut().find(|i| i.id == "erase").unwrap().status = Pass;
+        assert!(advisory(&clean, false).is_none());
+
+        let bad = scan(&|r| r.hosts = Some("0.0.0.0 iprofiles.apple.com".into()));
+        assert_eq!(of(&bad, "mdm_prelim"), Fail);
+        assert!(advisory(&bad, false).is_none());
+        // The summary must not repeat the finding in the verdict.
+        assert!(!verdict(&bad).1.iter().any(|r| i18n::render(r, "en").contains("Preliminary")));
+
+        assert_eq!(of(&scan(&|r| r.profiles = Some(vec!["Corp".into()])), "mdm_prelim"), Warn);
+        assert_eq!(of(&scan(&|r| r.launch_items = Some(vec!["com.jamf.management.daemon".into()])), "mdm_prelim"), Warn);
+        assert_eq!(of(&scan(&|r| r.profiles = None), "mdm_prelim"), NotChecked);
     }
 
     #[test]

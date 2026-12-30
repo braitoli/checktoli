@@ -274,6 +274,18 @@ struct OverviewView: View {
                 .cornerRadius(12)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(look.color.opacity(0.5), lineWidth: 1.5))
 
+                if let advice = model.report.advisory {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        Text(advice).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(Color.orange.opacity(0.1))
+                    .cornerRadius(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.5), lineWidth: 1.5))
+                }
+
                 HStack(spacing: 12) {
                     tile("pass", L("Passed"))
                     tile("warn", L("Warnings"))

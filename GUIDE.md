@@ -18,6 +18,7 @@ If macOS refuses to open the app, go to **System Settings > Privacy & Security**
 1. The start screen shows the detected Mac (model, chip, memory, drive, serial, macOS). Compare it with the listing right away. Optionally enter the serial from the box and the listed specs, then click **Start checking** (under a minute).
 2. Run the **Stress test** (10 minutes): drive, memory, CPU, GPU, fan. Plug in the charger on laptops and listen to the fan.
 3. Meanwhile look over the exterior, check the coverage page and open Parts & Service. Then use **Test** and **Rate** for every port, the keyboard, trackpad, display, speakers, microphone, camera and Touch ID. Choose **Not on this Mac** for anything the model does not have. Allow camera and microphone access when asked.
+   The **Locks** section starts with the **Preliminary MDM / bypass check**. A pass is not final proof: erase and reactivate over your own Wi-Fi or 4G before paying (step 3).
 4. **Advanced check** (the seller types the **administrator password**; needs a network) asks Apple's server whether an organization owns the serial number.
 5. **Save reports** (PDF, HTML, Markdown, JSON; they go to `Reports` next to the app), then quit with ⌘Q so the app cleans up after itself.
 

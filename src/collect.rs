@@ -70,6 +70,8 @@ pub struct Raw {
     pub nvram: Option<String>,
     /// Kết quả `launchctl print-disabled system`
     pub disabled_services: Option<String>,
+    /// Installed configuration profiles by name; `None` = could not be read
+    pub profiles: Option<Vec<String>>,
     /// Tên plist trong /Library/LaunchDaemons và /Library/LaunchAgents; `None` = không đọc được
     pub launch_items: Option<Vec<String>>,
     pub battery_ratio: Option<i64>,
@@ -122,6 +124,8 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
     let nvram = sys::stdout("/usr/sbin/nvram", &["-p"], 10);
     let disabled_services = sys::stdout("/bin/launchctl", &["print-disabled", "system"], 10);
     let launch_items = launch_items();
+    // Unlike `profiles list`, this needs no administrator password.
+    let profiles = sys::profiler("SPConfigurationProfileDataType").map(|v| profile_names(&v));
     step(&t("Error and install history"));
     let panics = system_reports(is_panic);
     let crashes = system_reports(is_crash).map(|v| v.len());
@@ -157,8 +161,17 @@ pub fn collect(touch_id: bool, step: &dyn Fn(&str)) -> Raw {
         nvram,
         disabled_services,
         launch_items,
+        profiles,
         battery_ratio,
     }
+}
+
+/// Profile names from `system_profiler`: sections holding `_items`.
+fn profile_names(sections: &[Value]) -> Vec<String> {
+    sections.iter().flat_map(|s| match s["_items"].as_array() {
+        Some(items) => items.iter().filter_map(|i| i["_name"].as_str().map(String::from)).collect(),
+        None => s["_name"].as_str().map(String::from).into_iter().collect::<Vec<_>>(),
+    }).collect()
 }
 
 /// Dịch vụ nền cài thêm (không phải của macOS): công cụ quản trị và công cụ che MDM đều nằm ở đây.
@@ -452,6 +465,12 @@ fn locks(v: &mut Vec<Item>, raw: &Raw) {
         }
         None => item(G, "mdm_block", title, NotChecked, t("could not be read"), ""),
     });
+    let title = &t("Configuration profiles");
+    v.push(match &raw.profiles {
+        Some(p) if p.is_empty() => item(G, "config_profiles", title, Pass, t("none"), ""),
+        Some(p) => item(G, "config_profiles", title, Warn, p.join(", "), t("A used Mac should have no configuration profiles. Ask the seller to remove them, or erase the Mac and check again.")),
+        None => item(G, "config_profiles", title, NotChecked, t("could not be read"), ""),
+    });
     let title = &t("Added background services");
     v.push(match &raw.launch_items {
         Some(l) if l.is_empty() => item(G, "third_party", title, Info, t("none"), ""),
@@ -689,6 +708,7 @@ mod tests {
             enrollment: Some("Enrolled via DEP: No\nMDM enrollment: No\n".into()),
             hosts: Some("127.0.0.1 localhost\n# 0.0.0.0 iprofiles.apple.com\n".into()),
             panics: Some(vec![]),
+            profiles: Some(vec![]),
             setup: Some(("01/01/2026".into(), 300)),
             ..Default::default()
         };

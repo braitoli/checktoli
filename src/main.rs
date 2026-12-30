@@ -67,7 +67,14 @@ fn main() {
     }
     let (v, _) = model::verdict(&s.items);
     match s.save(&dir) {
-        Ok(p) => say(&format!("\n{}\n{}", tr!("Result: {0}", v.label_for(s.expect.new_mac == "1")), tr!("Report: {0}", p.display()))),
+        Ok(p) => {
+            let new_mac = s.expect.new_mac == "1";
+            say(&format!("\n{}", tr!("Result: {0}", v.label_for(new_mac))));
+            if let Some(advice) = checktoli::session::advisory(&s.items, new_mac) {
+                say(&advice);
+            }
+            say(&tr!("Report: {0}", p.display()));
+        }
         Err(e) => eprintln!("{}", i18n::render(&tr!("Could not write the report: {0}", e), i18n::lang())),
     }
 }

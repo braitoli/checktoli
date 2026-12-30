@@ -64,6 +64,7 @@ enum ReportPDF {
         let status = verdictStatus(r.verdictKey)
         line(text(L("RESULT: {0}", r.verdict ?? ""), 16, .bold, color(status)), gap: 6)
         for reason in r.reasons ?? [] { line(text("• " + reason, 9), gap: 2) }
+        if let advice = r.advisory { line(text("⚠️ " + advice, 10, .semibold), gap: 6) }
         let items = r.items ?? []
         let count = { (s: String) in items.filter { $0.status == s }.count }
         y += 6

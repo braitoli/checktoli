@@ -81,6 +81,7 @@ pub fn raw(name: &str) -> Option<Raw> {
         nvram: Some(String::new()),
         disabled_services: Some("disabled services = {\n}".into()),
         launch_items: Some(vec![]),
+        profiles: Some(vec![]),
         wifi: Some(vec![json!({"spairport_airport_interfaces": [{"spairport_wireless_card_type": "x", "spairport_current_network_information": {}}]})]),
         bluetooth: Some(vec![json!({"controller_properties": {"controller_state": "attrib_on"}})]),
         battery_ratio: None,
