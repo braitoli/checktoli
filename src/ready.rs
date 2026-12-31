@@ -3,7 +3,7 @@
 //! grant privacy permissions or read those of other apps, so those are confirmed by the user and
 //! always labelled as such; nothing here edits TCC.
 use crate::i18n::t;
-use crate::tools::{self, State, Tool};
+use crate::tools::{self, Check, State, Tool};
 use crate::{k, sys, tr};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -103,30 +103,35 @@ fn detect(tool: &Tool, need: &str, app: Option<&Path>) -> Option<bool> {
 
 fn need_item(tool: &Tool, need: &str, app: Option<&Path>) -> Item {
     let name = tool.name.clone();
+    // System Settings lists apps by their file name (CuaDriver), not by the name in our list.
+    let listed = app.and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tool.name.clone());
+    let found = detect(tool, need, app);
     let open_app = || action("open_app", tr!("Open {0}", name));
     let settings = || action(format!("settings:{need}"), t("Open System Settings"));
     let press = |label: String| tr!("Press \"{0}\".", label);
-    let done = || tr!("Come back here and press \"{0}\".", t("I did it"));
+    // What the app can see itself has no "I did it" button.
+    let done = || tr!("Come back here and press \"{0}\".", if found.is_some() { t("Check again") } else { t("I did it") });
     let (title, steps, actions) = match need {
         "accessibility" | "input_monitoring" | "screen_recording" => {
             let pane = t(permission_name(need));
             (tr!("{0} permission", pane), vec![
                 tr!("Press \"{0}\" once, so macOS adds it to the list.", tr!("Open {0}", name)),
                 tr!("Press \"{0}\". It opens Privacy & Security > {1}.", t("Open System Settings"), pane),
-                tr!("Turn on the switch next to {0}. If it is not in the list, press + and choose it from Applications.", name),
+                tr!("Turn on the switch next to {0}. If it is not in the list, press + and choose it from Applications.", listed),
                 done(),
             ], vec![open_app(), settings()])
         }
         "camera" | "microphone" => (tr!("{0} permission", t(permission_name(need))), vec![
             tr!("Open {0}, start a call or a recording, and choose Allow when macOS asks.", name),
-            tr!("If you chose Don't Allow before: press \"{0}\" and turn on {1}.", t("Open System Settings"), name),
+            tr!("If you chose Don't Allow before: press \"{0}\" and turn on {1}.", t("Open System Settings"), listed),
             done(),
         ], vec![open_app(), settings()]),
         "notifications" => (tr!("{0} permission", t("Notifications")), vec![
-            tr!("Press \"{0}\". It opens Notifications; click {1} in the list if it is not already shown.", t("Open System Settings"), name),
+            tr!("Press \"{0}\" once, so macOS adds it to the list.", tr!("Open {0}", name)),
+            tr!("Press \"{0}\". It opens Notifications; click {1} in the list if it is not already shown.", t("Open System Settings"), listed),
             t("Turn on Allow notifications."),
             done(),
-        ], vec![settings()]),
+        ], vec![open_app(), settings()]),
         "login" if tool.cli.is_some() => (t("Sign in to your account"), vec![
             tr!("Press \"{0}\". It starts {1}.", t("Open Terminal"), tool.cli.clone().unwrap_or_default()),
             t("Follow the sign-in steps on screen; your browser may open."),
@@ -148,7 +153,7 @@ fn need_item(tool: &Tool, need: &str, app: Option<&Path>) -> Item {
             tr!("Press \"{0}\".", t("Check again")),
         ], vec![settings()]),
     };
-    let status = match detect(tool, need, app) {
+    let status = match found {
         Some(true) => "ok",
         Some(false) => "missing",
         None => "confirm",
@@ -156,9 +161,19 @@ fn need_item(tool: &Tool, need: &str, app: Option<&Path>) -> Item {
     Item { key: need.into(), title, status, steps, actions }
 }
 
-/// The checklist of one tool. `file` holds what the user has confirmed on this Mac.
-pub fn report(tool: &Tool, file: &Path) -> Value {
-    let check = tools::check_all(std::slice::from_ref(tool)).remove(0);
+fn done(status: &str) -> bool {
+    matches!(status, "ok" | "confirmed")
+}
+
+/// How many items of an installed tool are still open, using a check already made.
+pub fn left(tool: &Tool, check: &Check, file: &Path) -> usize {
+    if check.state != State::Installed {
+        return 0;
+    }
+    items(tool, check, file).iter().filter(|i| !done(i.status)).count()
+}
+
+fn items(tool: &Tool, check: &Check, file: &Path) -> Vec<Item> {
     let app = tools::installed_app(tool);
     let installed = check.state == State::Installed;
     let mut items = vec![Item {
@@ -192,12 +207,19 @@ pub fn report(tool: &Tool, file: &Path) -> Value {
             items.push(item);
         }
     }
-    let left = items.iter().filter(|i| !matches!(i.status, "ok" | "confirmed")).count();
+    items
+}
+
+/// The checklist of one tool. `file` holds what the user has confirmed on this Mac.
+pub fn report(tool: &Tool, file: &Path) -> Value {
+    let check = tools::check_all(std::slice::from_ref(tool)).remove(0);
+    let items = items(tool, &check, file);
+    let left = items.iter().filter(|i| !done(i.status)).count();
     json!({
         "id": tool.id, "name": tool.name, "ready": left == 0,
         "summary": if left == 0 { t("Ready to use") } else { tr!("Not ready yet: {0} left", left) },
         "items": items.into_iter().map(|i| {
-            let done = matches!(i.status, "ok" | "confirmed");
+            let done = done(i.status);
             json!({
                 "key": i.key, "title": i.title, "status": i.status,
                 "label": t(match i.status { "ok" => k!("Checked"), "confirmed" => k!("Confirmed by you"), "missing" => k!("Missing"), _ => k!("You need to confirm") }),

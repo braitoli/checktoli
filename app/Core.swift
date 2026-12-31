@@ -41,6 +41,8 @@ struct PackRef: Decodable, Identifiable {
 struct ToolItem: Decodable, Identifiable {
     let id, name, state, version, detail: String
     let appStore, onPath: Bool
+    /// Checklist items still open.
+    let left: Int
     let phase, message, note: String?
 
     /// Installed and, if it has a command, callable from Terminal.

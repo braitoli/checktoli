@@ -81,6 +81,9 @@ pub struct Check {
     pub detail: String,
     /// False when the tool has a command that a new Terminal window cannot run.
     pub on_path: bool,
+    /// Checklist items still open (see ready.rs); filled in by the app for installed tools.
+    #[serde(skip)]
+    pub left: usize,
 }
 
 /// Tiến độ một công cụ trong lượt cài.
@@ -168,7 +171,7 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
     let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok().and_then(|v| v.into_dictionary());
     let get = |k: &str| info.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let version = get("CFBundleShortVersionString");
-    let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why, on_path: true };
+    let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why, on_path: true, left: 0 };
     if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
         return broken(i18n::t("the app is missing its executable"));
     }
@@ -181,7 +184,7 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
             return broken(tr!("signature is not from the expected publisher ({0})", got));
         }
     }
-    Check { state: State::Installed, version, detail: app.display().to_string(), on_path: true }
+    Check { state: State::Installed, version, detail: app.display().to_string(), on_path: true, left: 0 }
 }
 
 pub fn installed_app(t: &Tool) -> Option<PathBuf> {
@@ -189,7 +192,7 @@ pub fn installed_app(t: &Tool) -> Option<PathBuf> {
 }
 
 pub fn check(t: &Tool) -> Check {
-    let missing = Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true };
+    let missing = Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true, left: 0 };
     let app = installed_app(t);
     if let Some(app) = app {
         let found = check_app(&app, t.team.as_deref());
@@ -210,8 +213,8 @@ fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
 
 /// Thiếu lệnh chính = chưa cài; có lệnh chính mà một lệnh đi kèm thiếu hay không chạy = lỗi.
 fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
-    let Some(main) = find_in(dirs, cli) else { return Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true } };
-    let broken = |detail: String| Check { state: State::Broken, version: String::new(), detail, on_path: true };
+    let Some(main) = find_in(dirs, cli) else { return Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true, left: 0 } };
+    let broken = |detail: String| Check { state: State::Broken, version: String::new(), detail, on_path: true, left: 0 };
     let default = [format!("{cli} --version")];
     let probes = if probes.is_empty() { &default[..] } else { probes };
     let path = path_env();
@@ -230,7 +233,7 @@ fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
             _ => return broken(tr!("{0} {1} does not run", bin.display(), args.join(" "))),
         }
     }
-    Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string(), on_path: true }
+    Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string(), on_path: true, left: 0 }
 }
 
 /// Công cụ được chọn (`ids` rỗng = cả gói) kèm mọi thứ chúng cần, giữ thứ tự trong gói.
@@ -288,6 +291,18 @@ fn brew_prefix() -> Option<PathBuf> {
     find_in(&bin_dirs(), "brew")?.parent()?.parent().map(PathBuf::from)
 }
 
+/// Of `tools` (in pack order), those a run without a password has to skip: what needs sudo and
+/// is missing, and everything missing that depends on it.
+pub fn blocked_without_admin(tools: &[Tool]) -> Vec<&Tool> {
+    let mut out: Vec<&Tool> = Vec::new();
+    for t in tools {
+        if (needs_admin(t) || t.requires.iter().any(|r| out.iter().any(|b| &b.id == r))) && check(t).state != State::Installed {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// Installing this needs sudo (only Homebrew: apps are copied without it).
 pub fn needs_admin(t: &Tool) -> bool {
     matches!(t.install, Install::Homebrew { .. }) && !cfg!(target_arch = "x86_64")
@@ -306,11 +321,13 @@ pub fn command_of(t: &Tool) -> Option<String> {
 /// `None` = the tool has no command; `Some(false)` = a new Terminal window still cannot run it.
 pub fn register_command(t: &Tool) -> Option<bool> {
     let name = command_of(t)?;
+    // Already works, wherever it lives.
+    if shellpath::reachable(&home(), &[&name]).contains(&name) {
+        return Some(true);
+    }
     if let Some(inside) = &t.app_cli {
         let app = installed_app(t)?;
-        if !shellpath::reachable(&home(), &[&name]).contains(&name) {
-            link_cli(&app.join(inside), &home().join(".local/bin"));
-        }
+        link_cli(&app.join(inside), &home().join(".local/bin"));
     }
     let Some(dir) = find_in(&bin_dirs(), &name).and_then(|p| p.parent().map(PathBuf::from)) else { return Some(false) };
     Some(shellpath::ensure(&home(), &name, &dir).unwrap_or(false))
@@ -320,7 +337,7 @@ pub fn register_command(t: &Tool) -> Option<bool> {
 pub fn check_all(tools: &[Tool]) -> Vec<Check> {
     let mut checks: Vec<Check> = std::thread::scope(|s| {
         let jobs: Vec<_> = tools.iter().map(|t| s.spawn(move || check(t))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: i18n::t("the check itself failed"), on_path: true })).collect()
+        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: i18n::t("the check itself failed"), on_path: true, left: 0 })).collect()
     });
     // One shell start answers for every command.
     let names: Vec<String> = tools.iter().zip(&checks).filter(|(_, c)| c.state == State::Installed).filter_map(|(t, _)| command_of(t)).collect();

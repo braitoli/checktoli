@@ -80,6 +80,8 @@ struct ToolSetupSheet: View {
         Core.call(ReadyReport.self, path, ["pack": pack, "id": id, "action": action, "key": key]) {
             report = $0
             checking = false
+            // Tests only: press Install from inside the sheet.
+            if action.isEmpty && ProcessInfo.processInfo.environment["KT_PRESS"] == "install" && !$0.ready { install() }
         }
     }
 }
@@ -155,7 +157,7 @@ struct PasswordSheet: View {
                     Button(L("Install without these")) { done(true) }
                 }
                 Spacer()
-                Button(L("Cancel")) { password = ""; dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Cancel")) { password = ""; dismiss() }.keyboardShortcut(.cancelAction).disabled(checking)
                 if need.isAdmin {
                     Button(L("Continue")) { check() }.keyboardShortcut(.defaultAction).disabled(password.isEmpty || checking)
                 }

@@ -55,7 +55,7 @@ jobs:
           echo "== non-admin"
           printf 'install {"ids":["brew"]}\n' | sudo sudo -H -u ktplain /tmp/drv/MacOS/drive
           echo "== admin: three wrong, skip, then right and install"
-          ( for i in $(seq 1 200); do ps axww -o command | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; ps eww -u ktadmin | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; sleep 1; done ) & watcher=$!
+          ( for i in $(seq 1 200); do ps axww -o command | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; ps eww -U ktadmin | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; sleep 1; done ) & watcher=$!
           { printf 'install {"ids":["node"]}\n'
             for i in 1 2 3; do printf 'admin_password {"password":"nope%s"}\n' $i; done
             printf 'install {"ids":["node","uv"],"adminMode":"skip"}\nwait\n'
@@ -68,6 +68,24 @@ jobs:
           sudo grep -rIl 'Kt pass-4321' /Users/ktadmin /private/tmp/kt-* 2>/dev/null | head || true
           sudo find /private/tmp /private/var/folders -maxdepth 5 -name 'checktoli-install-*' 2>/dev/null | head -3
           sudo ls -d /tmp/kt-ask-* /private/var/folders/*/*/T/kt-ask-* 2>/dev/null || echo "no askpass folder left"
+      - name: Whole pack on a fresh HOME, then what each app asks for
+        run: |
+          set +e; export SHELL=/bin/zsh
+          export H=/tmp/whole; mkdir -p $H
+          printf 'install {"ids":[],"adminMode":"skip"}\nwait\n' | HOME=$H /tmp/drv/MacOS/drive
+          env -i HOME=$H USER=$USER SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -lic 'for c in agy claude uv orca cua-driver ego-browser brew node npm ffmpeg ffprobe docker colima hyperframes; do echo "PATH $c=$(command -v $c)"; done' </dev/null 2>/dev/null
+          cat $H/.zprofile
+          printf 'tools {"fresh":true}\n' >/dev/null
+          for a in Orca "ego lite" LarkSuite "The Unarchiver" CapCut Shottr Maccy AltTab Shear CuaDriver GoTiengViet LibreOffice Muse "Scroll Reverser"; do
+            app="/Applications/$a.app"; [ -d "$app" ] || { echo "SURVEY $a: not installed"; continue; }
+            echo "SURVEY $a id=$(defaults read "$app/Contents/Info" CFBundleIdentifier)"
+            plutil -convert xml1 -o - "$app/Contents/Info.plist" | grep -oE '<key>NS[A-Za-z]+UsageDescription</key>' | sed 's/<[^>]*>//g' | tr '\n' ' '; echo
+            codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null | grep -oE '<key>com\.apple\.security\.[^<]*(device|personal|automation)[^<]*</key>' | sed 's/<[^>]*>//g' | tr '\n' ' '; echo
+            find "$app" -type f \( -perm +111 -o -name '*.dylib' \) -size -400M -print0 | xargs -0 strings -a 2>/dev/null | grep -oE 'AXIsProcessTrusted|CGEventTapCreate|IOHIDRequestAccess|IOHIDCheckAccess|CGRequestScreenCaptureAccess|CGPreflightScreenCaptureAccess|SCShareableContent|UNUserNotificationCenter|SMAppService' | sort | uniq -c | tr '\n' ' '; echo
+          done
+          printf 'ready {"id":"orca"}\nready_act {"id":"claude","key":"login","action":"terminal:login"}\n' | HOME=$H /tmp/drv/MacOS/drive
+          sleep 12; screencapture -x out/terminal.png
+          killall Terminal
       - name: Dock defaults, twice
         continue-on-error: true
         run: |
@@ -88,10 +106,15 @@ jobs:
           rustup target add x86_64-apple-darwin
           sh scripts/build.sh >/dev/null
           app=dist/Checktoli/Checktoli.app/Contents/MacOS/checktoli
-          for want in orca claude defaults; do
-            KT_SCREEN=tools KT_SETUP=$want KT_SNAPSHOT=$PWD/out/app-$want.png $app & pid=$!; sleep 40; kill $pid; wait $pid || true
-          done
-          KT_SCREEN=tools KT_SNAPSHOT=$PWD/out/app-tools.png $app & pid=$!; sleep 30; kill $pid; wait $pid || true
+          run() { name=$1; shift; env "$@" KT_SCREEN=tools KT_SNAPSHOT=$PWD/out/$name.png $app & pid=$!; sleep 45; kill $pid; wait $pid; }
+          run app-orca KT_SETUP=orca
+          run app-orca-vi KT_SETUP=orca CHECKTOLI_LANG=vi
+          run app-defaults KT_SETUP=defaults
+          run app-tools CHECKTOLI_LANG=en
+          sudo mv /opt/homebrew /opt/homebrew.aside
+          run app-password KT_AUTOINSTALL=1
+          run app-password-from-sheet KT_SETUP=brew KT_PRESS=install
+          sudo mv /opt/homebrew.aside /opt/homebrew
           shot() { open "$2"; sleep 12; screencapture -x out/link-$1.png; osascript -e 'quit app "System Settings"' || killall "System Settings" || true; sleep 2; }
           p=x-apple.systempreferences:com.apple.preference.security
           shot accessibility "$p?Privacy_Accessibility"
@@ -101,8 +124,29 @@ jobs:
           shot microphone "$p?Privacy_Microphone"
           shot notifications "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.stablyai.orca"
           shot keyboard "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+          shot notifications-facetime "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.apple.FaceTime"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: e2e-shots
+          path: out/*
+  links26:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - run: |
+          mkdir out
+          shot() { open "$2"; sleep 15; screencapture -x out/link-$1.png; killall "System Settings"; sleep 3; }
+          p=x-apple.systempreferences:com.apple.preference.security
+          sw_vers -productVersion
+          shot accessibility "$p?Privacy_Accessibility"
+          shot input "$p?Privacy_ListenEvent"
+          shot screen "$p?Privacy_ScreenCapture"
+          shot camera "$p?Privacy_Camera"
+          shot microphone "$p?Privacy_Microphone"
+          shot notifications "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.apple.FaceTime"
+          shot keyboard "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: links26
           path: out/*

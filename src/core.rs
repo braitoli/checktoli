@@ -121,7 +121,14 @@ impl App {
             return json!({ "packs": [], "pack": "", "tools": [], "appStore": "unknown", "busy": false });
         };
         if fresh || self.checked.lock().unwrap().0 != pack.id {
-            let checks = tools::check_all(&pack.tools);
+            let mut checks = tools::check_all(&pack.tools);
+            let file = self.confirmations();
+            std::thread::scope(|s| {
+                for (t, c) in pack.tools.iter().zip(&mut checks) {
+                    let file = &file;
+                    s.spawn(move || c.left = ready::left(t, c, file));
+                }
+            });
             *self.checked.lock().unwrap() = (pack.id.clone(), checks, tools::app_store_signed_in());
         }
         let checked = self.checked.lock().unwrap();
@@ -130,7 +137,7 @@ impl App {
             "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
             "pack": pack.id,
             "tools": pack.tools.iter().zip(&checked.1).map(|(t, c)| json!({"id": t.id, "name": t.name, "state": c.state, "version": c.version,
-                "detail": c.detail, "onPath": c.on_path, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
+                "detail": c.detail, "onPath": c.on_path, "left": c.left, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
                 "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
             "appStore": checked.2,
             "busy": self.installer.busy.load(Relaxed),
@@ -153,7 +160,9 @@ impl App {
             // Cập nhật từng dòng ngay khi xong, không đợi cả lượt.
             // Taken, not kept: the password is wiped when this run ends.
             let secret = app.admin.lock().unwrap().0.take();
-            app.installer.run(&chosen, os, secret, &|t, check| {
+            let file = app.confirmations();
+            app.installer.run(&chosen, os, secret, &|t, mut check| {
+                check.left = ready::left(t, &check, &file);
                 let mut checked = app.checked.lock().unwrap();
                 if checked.0 == pack.id {
                     if let Some(i) = pack.tools.iter().position(|x| x.id == t.id) {
@@ -180,8 +189,8 @@ impl App {
             return None;
         }
         let pack = tools::packs().into_iter().find(|p| p.id == pack_id)?;
-        let names: Vec<String> = tools::with_requirements(&pack.tools, ids).iter()
-            .filter(|t| tools::needs_admin(t) && tools::check(t).state != tools::State::Installed).map(|t| t.name.clone()).collect();
+        let chosen = tools::with_requirements(&pack.tools, ids);
+        let names: Vec<String> = tools::blocked_without_admin(&chosen).iter().map(|t| t.name.clone()).collect();
         if names.is_empty() {
             return None;
         }
@@ -316,7 +325,8 @@ impl App {
                 let tool = tools::packs().into_iter().filter(|p| p.id == text("pack")).flat_map(|p| p.tools).find(|t| t.id == text("id"));
                 let Some(tool) = tool else { return json!({}) };
                 let file = self.confirmations();
-                if path == "ready_act" && !self.installer.busy.load(Relaxed) {
+                // Only the PATH repair touches what a running install also writes.
+                if path == "ready_act" && !(text("action") == "fix_path" && self.installer.busy.load(Relaxed)) {
                     ready::act(&tool, &text("key"), &text("action"), &file);
                 }
                 ready::report(&tool, &file)

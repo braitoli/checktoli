@@ -102,12 +102,17 @@ struct ToolsView: View {
                 if on { chosen.insert(t.id) } else { chosen.remove(t.id) }
             }))
             .labelsHidden().disabled(t.complete || busy)
-            Image(systemName: t.complete ? "checkmark.circle.fill" : failed ? "xmark.octagon.fill" : t.phase == "running" ? "arrow.down.circle" : "circle.dashed")
-                .foregroundColor(t.complete ? .green : failed ? .red : .secondary)
+            Image(systemName: t.complete && t.left > 0 ? "exclamationmark.circle.fill" : t.complete ? "checkmark.circle.fill" : failed ? "xmark.octagon.fill" : t.phase == "running" ? "arrow.down.circle" : "circle.dashed")
+                .foregroundColor(t.complete && t.left > 0 ? .orange : t.complete ? .green : failed ? .red : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.name + (t.appStore ? " · App Store" : "")).fontWeight(.medium)
                 Text(installed ? L("Installed {0}", t.version) : t.state == "broken" ? L("Broken install: {0}", t.detail) : L("Not installed"))
                     .font(.callout).foregroundColor(.secondary)
+                if t.complete && t.left > 0 {
+                    Text(L("Not ready yet: {0} left", t.left)).font(.callout).foregroundColor(.orange)
+                } else if t.complete {
+                    Text(L("Ready to use")).font(.callout).foregroundColor(.green)
+                }
                 if installed && !t.onPath {
                     Text(L("A new Terminal window cannot run its command yet. Press \"{0}\".", L("Set up"))).font(.callout).foregroundColor(.red)
                 }
