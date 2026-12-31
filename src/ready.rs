@@ -235,7 +235,8 @@ pub fn report(tool: &Tool, file: &Path) -> Value {
 fn in_terminal(name: &str, command: &str) -> bool {
     let file = support_dir().join(format!("{name}.command"));
     let _ = file.parent().map(std::fs::create_dir_all);
-    std::fs::write(&file, format!("#!/bin/zsh -li\n{command}\n"))
+    // The folders are set here too, so the script does not depend on which profile this shell reads.
+    std::fs::write(&file, format!("#!/bin/zsh -l\nexport PATH=\"{}:$PATH\"\n{command}\n", tools::path_env()))
         .and_then(|()| std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))).is_ok()
         && sys::run("/usr/bin/open", &["-a", "Terminal", &file.display().to_string()], 20).is_some_and(|o| o.ok)
 }

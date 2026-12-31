@@ -3,150 +3,27 @@ on:
   push:
     branches: [braitoli/ready-to-use]
 jobs:
-  e2e:
+  survey:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Build driver
-        run: |
-          cargo build --example drive --release
-          mkdir -p /tmp/drv/MacOS /tmp/drv/Resources out
-          cp target/release/examples/drive /tmp/drv/MacOS/
-          cp -R packs /tmp/drv/Resources/
-          chmod -R a+rX /tmp/drv
-      - name: Unit tests
-        run: cargo test --locked
-      - name: PATH on a fresh HOME, then repair of an installed one
-        continue-on-error: true
-        run: |
-          set +e; export SHELL=/bin/zsh
-          export H=/tmp/fresh; mkdir -p $H
-          clean() { env -i HOME=$H USER=$USER SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -lic "$1" </dev/null 2>/dev/null; }
-          ids='["claude","agy","uv","orca","cua-driver","ego-lite"]'
-          echo "== before"; clean 'for c in claude agy uv orca cua-driver ego-browser; do echo "$c=$(command -v $c)"; done'
-          printf 'install {"ids":%s}\nwait\n' "$ids" | HOME=$H /tmp/drv/MacOS/drive
-          echo "== after install"; clean 'for c in claude agy uv orca cua-driver ego-browser; do echo "$c=$(command -v $c)"; done'
-          cat $H/.zprofile; echo "-- zshrc"; cat $H/.zshrc || true
-          rm -f $H/.zprofile $H/.zshrc
-          echo "== profiles removed"; clean 'echo "claude=$(command -v claude)"'
-          printf 'install {"ids":%s}\nwait\n' "$ids" | HOME=$H /tmp/drv/MacOS/drive
-          echo "== after repair"; clean 'for c in claude agy uv orca cua-driver ego-browser; do echo "$c=$(command -v $c)"; done'
-          for id in claude orca cua-driver docker gotiengviet; do
-            printf 'ready {"id":"%s"}\n' $id | HOME=$H /tmp/drv/MacOS/drive
-          done
-          cat $H/Library/Logs/Checktoli/install.log | tail -30
-          echo "== bash login shell"
-          export B=/tmp/fresh-bash; mkdir -p $B
-          printf 'install {"ids":["claude"]}\nwait\n' | SHELL=/bin/bash HOME=$B /tmp/drv/MacOS/drive
-          env -i HOME=$B SHELL=/bin/bash TERM=dumb PATH=/usr/bin:/bin /bin/bash -lic 'echo "claude=$(command -v claude)"' </dev/null 2>/dev/null
-      - name: Admin password with a real account
-        continue-on-error: true
-        run: |
-          set +e
-          sudo sysadminctl -addUser ktadmin -password 'Kt pass-4321' -admin 2>&1 | tail -2
-          sudo sysadminctl -addUser ktplain -password 'Kt pass-4321' 2>&1 | tail -1
-          # The runner lets every admin skip the password; a real Mac does not.
-          sudo sed -i '' '/^%admin.*NOPASSWD/s/NOPASSWD: *//' /etc/sudoers
-          sudo grep -r NOPASSWD /etc/sudoers /etc/sudoers.d
-          printf 'x\n' | sudo sudo -H -u ktadmin sudo -k -S -p '' -v && echo "BAD: wrong password accepted" || echo "sudo asks ktadmin for the password"
-          sudo mv /opt/homebrew /opt/homebrew.aside
-          sudo createhomedir -c -u ktadmin >/dev/null; sudo createhomedir -c -u ktplain >/dev/null
-          echo "== non-admin"
-          printf 'install {"ids":["brew"]}\n' | sudo sudo -H -u ktplain /tmp/drv/MacOS/drive
-          echo "== admin: three wrong, skip, then right and install"
-          ( for i in $(seq 1 200); do ps axww -o command | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; ps eww -U ktadmin | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; sleep 1; done ) & watcher=$!
-          { printf 'install {"ids":["node"]}\n'
-            for i in 1 2 3; do printf 'admin_password {"password":"nope%s"}\n' $i; done
-            printf 'install {"ids":["node","uv"],"adminMode":"skip"}\nwait\n'
-            printf 'install {"ids":["brew"]}\nadmin_password {"password":"Kt pass-4321"}\ninstall {"ids":["brew"]}\nwait\n'
-          } | sudo sudo -H -u ktadmin /tmp/drv/MacOS/drive
-          kill $watcher; echo "process list lines holding the password (the drive script's own printf excluded below):"; grep -v printf /tmp/ps-leak | head -5; echo "(end)"
-          ls -l /opt/homebrew/bin/brew
-          sudo sudo -H -u ktadmin env -i HOME=/Users/ktadmin SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin /bin/zsh -lic 'command -v brew' </dev/null
-          echo "== password left anywhere?"
-          sudo grep -rIl 'Kt pass-4321' /Users/ktadmin /private/tmp/kt-* 2>/dev/null | head || true
-          sudo find /private/tmp /private/var/folders -maxdepth 5 -name 'checktoli-install-*' 2>/dev/null | head -3
-          sudo ls -d /tmp/kt-ask-* /private/var/folders/*/*/T/kt-ask-* 2>/dev/null || echo "no askpass folder left"
-      - name: Whole pack on a fresh HOME, then what each app asks for
-        run: |
-          set +e; export SHELL=/bin/zsh
-          export H=/tmp/whole; mkdir -p $H
-          printf 'install {"ids":[],"adminMode":"skip"}\nwait\n' | HOME=$H /tmp/drv/MacOS/drive
-          env -i HOME=$H USER=$USER SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -lic 'for c in agy claude uv orca cua-driver ego-browser brew node npm ffmpeg ffprobe docker colima hyperframes; do echo "PATH $c=$(command -v $c)"; done' </dev/null 2>/dev/null
-          cat $H/.zprofile
-          printf 'tools {"fresh":true}\n' >/dev/null
-          for a in Orca "ego lite" LarkSuite "The Unarchiver" CapCut Shottr Maccy AltTab Shear CuaDriver GoTiengViet LibreOffice Muse "Scroll Reverser"; do
-            app="/Applications/$a.app"; [ -d "$app" ] || { echo "SURVEY $a: not installed"; continue; }
-            echo "SURVEY $a id=$(defaults read "$app/Contents/Info" CFBundleIdentifier)"
-            plutil -convert xml1 -o - "$app/Contents/Info.plist" | grep -oE '<key>NS[A-Za-z]+UsageDescription</key>' | sed 's/<[^>]*>//g' | tr '\n' ' '; echo
-            codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null | grep -oE '<key>com\.apple\.security\.[^<]*(device|personal|automation)[^<]*</key>' | sed 's/<[^>]*>//g' | tr '\n' ' '; echo
-            find "$app" -type f \( -perm +111 -o -name '*.dylib' \) -size -400M -print0 | xargs -0 strings -a 2>/dev/null | grep -oE 'AXIsProcessTrusted|CGEventTapCreate|IOHIDRequestAccess|IOHIDCheckAccess|CGRequestScreenCaptureAccess|CGPreflightScreenCaptureAccess|SCShareableContent|UNUserNotificationCenter|SMAppService' | sort | uniq -c | tr '\n' ' '; echo
-          done
-          printf 'ready {"id":"orca"}\nready_act {"id":"claude","key":"login","action":"terminal:login"}\n' | HOME=$H /tmp/drv/MacOS/drive
-          sleep 12; screencapture -x out/terminal.png
-          killall Terminal
-      - name: Dock defaults, twice
-        continue-on-error: true
-        run: |
-          set +e
-          [ -d /opt/homebrew.aside ] && sudo rm -rf /opt/homebrew && sudo mv /opt/homebrew.aside /opt/homebrew
-          dock() { defaults export com.apple.dock - | python3 -c 'import plistlib,sys;print([e["tile-data"].get("file-label") for e in plistlib.loads(sys.stdin.buffer.read())["persistent-apps"]])'; }
-          echo "before: $(dock)"
-          printf 'setup {"apply":true}\n' | /tmp/drv/MacOS/drive; sleep 8
-          echo "after 1: $(dock)"
-          printf 'setup {"apply":true}\n' | /tmp/drv/MacOS/drive; sleep 8
-          echo "after 2: $(dock)"
-          ls "$HOME/Library/Application Support/Checktoli/Backups"
-          screencapture -x out/dock.png || true
-      - name: App screens and System Settings links
-        continue-on-error: true
-        run: |
-          set +e; export SHELL=/bin/zsh
-          rustup target add x86_64-apple-darwin
-          sh scripts/build.sh >/dev/null
-          app=dist/Checktoli/Checktoli.app/Contents/MacOS/checktoli
-          run() { name=$1; shift; env "$@" KT_SCREEN=tools KT_SNAPSHOT=$PWD/out/$name.png $app & pid=$!; sleep 45; kill $pid; wait $pid; }
-          run app-orca KT_SETUP=orca
-          run app-orca-vi KT_SETUP=orca CHECKTOLI_LANG=vi
-          run app-defaults KT_SETUP=defaults
-          run app-tools CHECKTOLI_LANG=en
-          sudo mv /opt/homebrew /opt/homebrew.aside
-          run app-password KT_AUTOINSTALL=1
-          run app-password-from-sheet KT_SETUP=brew KT_PRESS=install
-          sudo mv /opt/homebrew.aside /opt/homebrew
-          shot() { open "$2"; sleep 12; screencapture -x out/link-$1.png; osascript -e 'quit app "System Settings"' || killall "System Settings" || true; sleep 2; }
-          p=x-apple.systempreferences:com.apple.preference.security
-          shot accessibility "$p?Privacy_Accessibility"
-          shot input "$p?Privacy_ListenEvent"
-          shot screen "$p?Privacy_ScreenCapture"
-          shot camera "$p?Privacy_Camera"
-          shot microphone "$p?Privacy_Microphone"
-          shot notifications "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.stablyai.orca"
-          shot keyboard "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
-          shot notifications-facetime "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.apple.FaceTime"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: e2e-shots
-          path: out/*
-  links26:
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
       - run: |
-          mkdir out
-          shot() { open "$2"; sleep 15; screencapture -x out/link-$1.png; killall "System Settings"; sleep 3; }
-          p=x-apple.systempreferences:com.apple.preference.security
-          sw_vers -productVersion
-          shot accessibility "$p?Privacy_Accessibility"
-          shot input "$p?Privacy_ListenEvent"
-          shot screen "$p?Privacy_ScreenCapture"
-          shot camera "$p?Privacy_Camera"
-          shot microphone "$p?Privacy_Microphone"
-          shot notifications "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.apple.FaceTime"
-          shot keyboard "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+          set +e; export SHELL=/bin/zsh
+          cargo build --example drive --release
+          mkdir -p out
+          printf 'install {"ids":["orca","claude","shear","maccy","alt-tab","gotiengviet","scroll-reverser","shottr"],"adminMode":"skip"}\nwait\n' | target/release/examples/drive
+          for a in Orca Shear Maccy AltTab GoTiengViet "Scroll Reverser" Shottr; do
+            echo "SURVEY $a"
+            find "/Applications/$a.app" -name '*.app' -maxdepth 6 | sed 's/^/SURVEY   inner /'
+            find "/Applications/$a.app" -type f -perm +111 -print0 | while IFS= read -r -d '' f; do nm -u "$f" 2>/dev/null; strings -a "$f" | grep -xE 'AXIsProcessTrusted(WithOptions)?'; done | grep -oE 'AXIsProcessTrusted[A-Za-z]*|CGEventTapCreate|CGEventPost|IOHIDRequestAccess|IOHIDManagerOpen|CGRequestScreenCaptureAccess|CGPreflightScreenCaptureAccess|SCShareableContent|CGWindowListCreateImage' | sort | uniq -c | sed 's/^/SURVEY   /'
+          done
+          for h in $(find /Applications/Orca.app -name '*.app' -maxdepth 6 | tr ' ' '~'); do h=$(echo "$h" | tr '~' ' '); echo "SURVEY helper $h id=$(defaults read "$h/Contents/Info" CFBundleIdentifier) name=$(defaults read "$h/Contents/Info" CFBundleName)"; done
+          echo "SURVEY permissions:"; /Applications/Orca.app/Contents/Resources/bin/orca computer permissions --json 2>&1 | head -40
+          sleep 20; screencapture -x out/orca-permissions.png
+          printf 'ready_act {"id":"claude","key":"login","action":"terminal:login"}\n' | target/release/examples/drive
+          sleep 15; screencapture -x out/terminal.png
       - uses: actions/upload-artifact@v4
         with:
-          name: links26
+          name: survey
           path: out/*
