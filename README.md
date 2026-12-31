@@ -57,11 +57,22 @@ The **Marketing + AI Agent** pack has 23 tools:
 
 - Each tool is checked first: apps must carry the expected publisher signature and be intact, commands must run. Healthy tools are skipped.
 - Apps are downloaded from their publishers and verified (signature and Gatekeeper) before they are copied to `/Applications`.
-- Homebrew uses the official installer. macOS asks for the administrator password, which goes straight to `sudo` and is not stored.
+- Homebrew uses the official installer and needs the administrator password. Checktoli asks once, before the run,
+  checks it with `sudo`, keeps it only in memory and forgets it when the run ends. After three wrong tries you can
+  install everything else without it.
   Homebrew no longer supports new installs on Intel Macs, so the tools that need it cannot be installed there unless it is already present.
 - PDFgear exists only in the App Store: sign in there, then use the **Open App Store** button.
 - Shear needs macOS 14 and the Accessibility and Input Monitoring permissions. Run `colima start` before using `docker`.
 - Log: `~/Library/Logs/Checktoli/install.log`.
+- A tool with a command counts as installed only when a new Terminal window can run it; Checktoli adds the folder to
+  your shell profile (`~/.zprofile`) when it cannot.
+- **Set up** beside each tool lists what is still missing (permissions, sign-in, settings) with numbered steps and a
+  button that opens the right place. macOS does not let any app grant privacy permissions or see those of other apps,
+  so these are marked *You need to confirm*.
+- **Default settings** (only when you press Apply): tap to click on a MacBook; removes Apple's Safari, Messages, Mail,
+  Maps, FaceTime, Phone, Contacts, Calendar, TV, Music and Games icons from the Dock and adds Orca, ego lite, Lark,
+  LibreOffice and CapCut if installed. The Dock is first saved to `~/Library/Application Support/Checktoli/Backups`.
+  Restore it with `defaults import com.apple.dock <file> && killall Dock`.
 
 To add your own pack, create `packs/<name>.json` like [packs/marketing-ai.json](packs/marketing-ai.json); `cargo test` validates it.
 

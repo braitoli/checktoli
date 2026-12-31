@@ -61,6 +61,8 @@ Choose **Newly bought Mac** on the start screen. More than 50 hours, 1 TB writte
 2. **Install the whole pack**, or select items. Healthy tools are skipped. Only PDFgear needs an Apple Account (App Store).
 3. For items that need a manual step, follow the line shown, then click **Check again**.
 4. Errors are logged in `~/Library/Logs/Checktoli/install.log`.
+5. Press **Set up** beside a tool and follow the numbered steps until it says **Ready to use**.
+6. **Default settings** turns on tap to click (MacBook) and tidies the Dock; the old Dock is saved first.
 
 ## What the app cannot do
 
