@@ -10,6 +10,8 @@ struct ToolsView: View {
     @State private var sheet: ToolSheet?
     /// Tests only: opens one tool's checklist ("claude") or the default settings ("defaults").
     @State private var autoopen = ProcessInfo.processInfo.environment["KT_SETUP"]
+    /// Re-check after a checklist or settings sheet, but not when the sheet started an install.
+    @State private var recheck = false
     /// What the pending password question was asked for.
     @State private var asked: [String] = []
 
@@ -71,12 +73,13 @@ struct ToolsView: View {
         .onAppear { load("", fresh: true) }
         .onChange(of: model.lang) { _ in send("tools") }
         .onDisappear { timer?.invalidate() }
-        .sheet(item: $sheet, onDismiss: { if let s = state, !s.busy { load(s.pack, fresh: true) } }) { which in
+        .sheet(item: $sheet, onDismiss: { if recheck, let s = state, !s.busy { load(s.pack, fresh: true) }; recheck = false }) { which in
             switch which {
             case .tool(let id):
-                ToolSetupSheet(pack: state?.pack ?? "", id: id, install: { sheet = nil; install([id]) }).environmentObject(model)
+                ToolSetupSheet(pack: state?.pack ?? "", id: id, install: { recheck = false; sheet = nil; install([id]) }).environmentObject(model)
+                    .onAppear { recheck = true }
             case .defaults:
-                DefaultsSheet().environmentObject(model)
+                DefaultsSheet().environmentObject(model).onAppear { recheck = true }
             case .password(let need):
                 PasswordSheet(need: need, done: { skip in sheet = nil; install(asked, skipAdmin: skip) }).environmentObject(model)
             }
