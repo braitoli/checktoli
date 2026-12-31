@@ -49,21 +49,24 @@ jobs:
           # The runner lets every admin skip the password; a real Mac does not.
           sudo sed -i '' '/^%admin.*NOPASSWD/s/NOPASSWD: *//' /etc/sudoers
           sudo grep -r NOPASSWD /etc/sudoers /etc/sudoers.d
-          printf 'x\n' | sudo -H -u ktadmin sudo -k -S -p '' -v && echo "BAD: wrong password accepted" || echo "sudo asks ktadmin for the password"
+          printf 'x\n' | sudo sudo -H -u ktadmin sudo -k -S -p '' -v && echo "BAD: wrong password accepted" || echo "sudo asks ktadmin for the password"
           sudo mv /opt/homebrew /opt/homebrew.aside
           sudo createhomedir -c -u ktadmin >/dev/null; sudo createhomedir -c -u ktplain >/dev/null
           echo "== non-admin"
-          printf 'install {"ids":["brew"]}\n' | sudo -H -u ktplain /tmp/drv/MacOS/drive
+          printf 'install {"ids":["brew"]}\n' | sudo sudo -H -u ktplain /tmp/drv/MacOS/drive
           echo "== admin: three wrong, skip, then right and install"
+          ( for i in $(seq 1 200); do ps axww -o command | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; ps eww -u ktadmin | grep -F 'Kt pass-4321' | grep -v grep >> /tmp/ps-leak; sleep 1; done ) & watcher=$!
           { printf 'install {"ids":["node"]}\n'
             for i in 1 2 3; do printf 'admin_password {"password":"nope%s"}\n' $i; done
             printf 'install {"ids":["node","uv"],"adminMode":"skip"}\nwait\n'
             printf 'install {"ids":["brew"]}\nadmin_password {"password":"Kt pass-4321"}\ninstall {"ids":["brew"]}\nwait\n'
-          } | sudo -H -u ktadmin /tmp/drv/MacOS/drive
+          } | sudo sudo -H -u ktadmin /tmp/drv/MacOS/drive
+          kill $watcher; echo "process list lines holding the password (the drive script's own printf excluded below):"; grep -v printf /tmp/ps-leak | head -5; echo "(end)"
           ls -l /opt/homebrew/bin/brew
-          sudo -H -u ktadmin env -i HOME=/Users/ktadmin SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin /bin/zsh -lic 'command -v brew' </dev/null
+          sudo sudo -H -u ktadmin env -i HOME=/Users/ktadmin SHELL=/bin/zsh TERM=dumb PATH=/usr/bin:/bin /bin/zsh -lic 'command -v brew' </dev/null
           echo "== password left anywhere?"
-          sudo grep -rIl 'Kt pass-4321' /Users/ktadmin /private/tmp /private/var/folders 2>/dev/null | head || true
+          sudo grep -rIl 'Kt pass-4321' /Users/ktadmin /private/tmp/kt-* 2>/dev/null | head || true
+          sudo find /private/tmp /private/var/folders -maxdepth 5 -name 'checktoli-install-*' 2>/dev/null | head -3
           sudo ls -d /tmp/kt-ask-* /private/var/folders/*/*/T/kt-ask-* 2>/dev/null || echo "no askpass folder left"
       - name: Dock defaults, twice
         continue-on-error: true
