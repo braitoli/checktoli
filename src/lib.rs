@@ -1,4 +1,5 @@
 //! Lõi Rust của Checktoli. Giao diện SwiftUI gọi qua hai hàm C: `kt_call` và `kt_free`.
+pub mod admin;
 pub mod collect;
 pub mod core;
 pub mod fixtures;
@@ -7,9 +8,12 @@ pub mod iokit;
 pub mod l10n;
 pub mod model;
 pub mod models;
+pub mod ready;
 pub mod report_dir;
 pub mod reset;
 pub mod session;
+pub mod setup;
+pub mod shellpath;
 pub mod stress;
 pub mod sys;
 pub mod tools;

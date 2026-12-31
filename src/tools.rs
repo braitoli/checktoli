@@ -1,6 +1,8 @@
 //! Gói công cụ: đọc định nghĩa trong `packs/*.json`, kiểm từng công cụ và cài cái còn thiếu.
 //! Không bao giờ cài lại cái đang lành, và chỉ báo "đã cài" sau khi kiểm lại thấy thật.
+use crate::admin::{Askpass, Secret};
 use crate::i18n;
+use crate::shellpath;
 use crate::sys;
 use crate::{k, tr};
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -49,11 +51,13 @@ pub struct Tool {
     pub team: Option<String>,
     /// Lệnh nằm trong app (đường dẫn tính từ gốc .app), cũng phải chạy được mới tính là đã cài.
     pub app_cli: Option<String>,
-    /// Tạo lối tắt `app_cli` trong ~/.local/bin sau khi cài.
-    #[serde(default)]
-    pub link: bool,
     /// Việc người dùng còn phải làm sau khi cài (cấp quyền...).
     pub note: Option<String>,
+    /// Permissions, sign-ins and settings the tool needs before it is usable (see ready.rs).
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// The name macOS lists for Accessibility and Screen Recording when a helper app holds them.
+    pub helper: Option<String>,
     pub install: Install,
 }
 
@@ -77,6 +81,11 @@ pub struct Check {
     pub state: State,
     pub version: String,
     pub detail: String,
+    /// False when the tool has a command that a new Terminal window cannot run.
+    pub on_path: bool,
+    /// Checklist items still open (see ready.rs); filled in by the app for installed tools.
+    #[serde(skip)]
+    pub left: usize,
 }
 
 /// Tiến độ một công cụ trong lượt cài.
@@ -122,13 +131,13 @@ fn bin_dirs() -> Vec<PathBuf> {
     vec![home().join(".local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]
 }
 
-fn path_env() -> String {
+pub fn path_env() -> String {
     let mut p: Vec<String> = bin_dirs().iter().map(|d| d.display().to_string()).collect();
     p.push("/usr/bin:/bin:/usr/sbin:/sbin".into());
     p.join(":")
 }
 
-fn app_dirs() -> Vec<PathBuf> {
+pub fn app_dirs() -> Vec<PathBuf> {
     vec!["/Applications".into(), home().join("Applications")]
 }
 
@@ -164,7 +173,7 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
     let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok().and_then(|v| v.into_dictionary());
     let get = |k: &str| info.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let version = get("CFBundleShortVersionString");
-    let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why };
+    let broken = |why: String| Check { state: State::Broken, version: version.clone(), detail: why, on_path: true, left: 0 };
     if info.is_none() || !executable(app, &get("CFBundleExecutable")).is_file() {
         return broken(i18n::t("the app is missing its executable"));
     }
@@ -177,12 +186,16 @@ fn check_app(app: &Path, team: Option<&str>) -> Check {
             return broken(tr!("signature is not from the expected publisher ({0})", got));
         }
     }
-    Check { state: State::Installed, version, detail: app.display().to_string() }
+    Check { state: State::Installed, version, detail: app.display().to_string(), on_path: true, left: 0 }
+}
+
+pub fn installed_app(t: &Tool) -> Option<PathBuf> {
+    t.app.as_ref().and_then(|a| app_dirs().iter().map(|d| d.join(a)).find(|p| p.exists()))
 }
 
 pub fn check(t: &Tool) -> Check {
-    let missing = Check { state: State::Missing, version: String::new(), detail: String::new() };
-    let app = t.app.as_ref().and_then(|a| app_dirs().iter().map(|d| d.join(a)).find(|p| p.exists()));
+    let missing = Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true, left: 0 };
+    let app = installed_app(t);
     if let Some(app) = app {
         let found = check_app(&app, t.team.as_deref());
         let Some(inside) = t.app_cli.as_ref().filter(|_| found.state == State::Installed) else { return found };
@@ -202,8 +215,8 @@ fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
 
 /// Thiếu lệnh chính = chưa cài; có lệnh chính mà một lệnh đi kèm thiếu hay không chạy = lỗi.
 fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
-    let Some(main) = find_in(dirs, cli) else { return Check { state: State::Missing, version: String::new(), detail: String::new() } };
-    let broken = |detail: String| Check { state: State::Broken, version: String::new(), detail };
+    let Some(main) = find_in(dirs, cli) else { return Check { state: State::Missing, version: String::new(), detail: String::new(), on_path: true, left: 0 } };
+    let broken = |detail: String| Check { state: State::Broken, version: String::new(), detail, on_path: true, left: 0 };
     let default = [format!("{cli} --version")];
     let probes = if probes.is_empty() { &default[..] } else { probes };
     let path = path_env();
@@ -222,7 +235,7 @@ fn check_cli(cli: &str, probes: &[String], dirs: &[PathBuf]) -> Check {
             _ => return broken(tr!("{0} {1} does not run", bin.display(), args.join(" "))),
         }
     }
-    Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string() }
+    Check { state: State::Installed, version: versions.join(" · "), detail: main.display().to_string(), on_path: true, left: 0 }
 }
 
 /// Công cụ được chọn (`ids` rỗng = cả gói) kèm mọi thứ chúng cần, giữ thứ tự trong gói.
@@ -280,19 +293,63 @@ fn brew_prefix() -> Option<PathBuf> {
     find_in(&bin_dirs(), "brew")?.parent()?.parent().map(PathBuf::from)
 }
 
-/// sudo không có Terminal nên hỏi mật khẩu bằng hộp thoại. Mật khẩu đi thẳng tới sudo, app không giữ.
-const ASKPASS: &str = "#!/bin/sh\nexec /usr/bin/osascript -e 'on run argv' -e 'display dialog (item 1 of argv) default answer \"\" with hidden answer with icon caution' -e 'text returned of result' -e 'end run' \"$CHECKTOLI_PROMPT\"\n";
+/// Of `tools` (in pack order), those a run without a password has to skip: what needs sudo and
+/// is missing, and everything missing that depends on it.
+pub fn blocked_without_admin(tools: &[Tool]) -> Vec<&Tool> {
+    let mut out: Vec<&Tool> = Vec::new();
+    for t in tools {
+        if (needs_admin(t) || t.requires.iter().any(|r| out.iter().any(|b| &b.id == r))) && check(t).state != State::Installed {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Installing this needs sudo (only Homebrew: apps are copied without it).
+pub fn needs_admin(t: &Tool) -> bool {
+    matches!(t.install, Install::Homebrew { .. }) && !cfg!(target_arch = "x86_64")
+}
 
 fn safe_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-@.".contains(c))
 }
 
+/// The command a user types to run this tool, if it has one.
+pub fn command_of(t: &Tool) -> Option<String> {
+    t.cli.clone().or_else(|| Path::new(t.app_cli.as_ref()?).file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+/// Links a command that lives inside an app and registers its folder for Terminal.
+/// `None` = the tool has no command; `Some(false)` = a new Terminal window still cannot run it.
+pub fn register_command(t: &Tool) -> Option<bool> {
+    let name = command_of(t)?;
+    // Already works, wherever it lives.
+    if shellpath::reachable(&home(), &[&name]).contains(&name) {
+        return Some(true);
+    }
+    if let Some(inside) = &t.app_cli {
+        let app = installed_app(t)?;
+        link_cli(&app.join(inside), &home().join(".local/bin"));
+    }
+    let Some(dir) = find_in(&bin_dirs(), &name).and_then(|p| p.parent().map(PathBuf::from)) else { return Some(false) };
+    Some(shellpath::ensure(&home(), &name, &dir).unwrap_or(false))
+}
+
 /// Kiểm cả gói song song vì `codesign` trên app lớn khá chậm.
 pub fn check_all(tools: &[Tool]) -> Vec<Check> {
-    std::thread::scope(|s| {
+    let mut checks: Vec<Check> = std::thread::scope(|s| {
         let jobs: Vec<_> = tools.iter().map(|t| s.spawn(move || check(t))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: i18n::t("the check itself failed") })).collect()
-    })
+        jobs.into_iter().map(|j| j.join().unwrap_or(Check { state: State::Broken, version: String::new(), detail: i18n::t("the check itself failed"), on_path: true, left: 0 })).collect()
+    });
+    // One shell start answers for every command.
+    let names: Vec<String> = tools.iter().zip(&checks).filter(|(_, c)| c.state == State::Installed).filter_map(|(t, _)| command_of(t)).collect();
+    let found = shellpath::reachable(&home(), &names.iter().map(String::as_str).collect::<Vec<_>>());
+    for (t, c) in tools.iter().zip(&mut checks) {
+        if let Some(name) = command_of(t).filter(|_| c.state == State::Installed) {
+            c.on_path = found.contains(&name);
+        }
+    }
+    checks
 }
 
 /// "yes" / "no" / "unknown": đăng nhập App Store theo cơ sở dữ liệu tài khoản của macOS (chỉ đọc).
@@ -330,10 +387,13 @@ fn fits_this_mac(app: &Path, os_major: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Lối tắt dòng lệnh; đã có sẵn thứ gì ở đó thì để nguyên.
+/// Lối tắt dòng lệnh; đã có sẵn thứ gì ở đó thì để nguyên (trừ lối tắt đã gãy).
 fn link_cli(target: &Path, dir: &Path) {
     let Some(name) = target.file_name() else { return };
     let link = dir.join(name);
+    if link.is_symlink() && !link.exists() {
+        let _ = fs::remove_file(&link);
+    }
     if target.is_file() && link.symlink_metadata().is_err() && fs::create_dir_all(dir).is_ok() {
         let _ = std::os::unix::fs::symlink(target, link);
     }
@@ -502,7 +562,7 @@ impl Installer {
         done
     }
 
-    fn install_one(&self, t: &Tool, os_major: u32, work: &Path) -> Result<(), String> {
+    fn install_one(&self, t: &Tool, os_major: u32, work: &Path, admin: Option<&Arc<Secret>>) -> Result<(), String> {
         let intel = cfg!(target_arch = "x86_64");
         match &t.install {
             Install::Cask { token } => {
@@ -530,7 +590,7 @@ impl Installer {
                 self.exec(&t.id, &i18n::t("Installing"), c, work, 1800, None)?;
             }
             Install::AppStore { .. } => {}
-            Install::Homebrew { url } => self.install_homebrew(t, url, work)?,
+            Install::Homebrew { url } => self.install_homebrew(t, url, work, admin)?,
             Install::Brew { formulae } => self.install_brew(t, formulae, work)?,
             Install::Npm { package } => {
                 if !safe_name(package) {
@@ -542,33 +602,24 @@ impl Installer {
                 self.exec(&t.id, &i18n::t("Installing with npm"), c, work, 1800, None)?;
             }
         }
-        if let (true, Some(app), Some(inside)) = (t.link, &t.app, &t.app_cli) {
-            link_cli(&Path::new("/Applications").join(app).join(inside), &home().join(".local/bin"));
-        }
         Ok(())
     }
 
-    fn install_homebrew(&self, t: &Tool, url: &str, work: &Path) -> Result<(), String> {
+    fn install_homebrew(&self, t: &Tool, url: &str, work: &Path, admin: Option<&Arc<Secret>>) -> Result<(), String> {
         if cfg!(target_arch = "x86_64") {
             return Err(i18n::t("Homebrew no longer supports new installs on Intel Macs"));
         }
         let file = work.join("install.sh");
         self.download(&t.id, url, &file, work)?;
-        let askpass = match std::env::var_os("SUDO_ASKPASS") {
-            Some(given) => PathBuf::from(given),
-            None => {
-                let path = work.join("askpass.sh");
-                fs::write(&path, ASKPASS).and_then(|()| fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700))).map_err(|e| e.to_string())?;
-                path
-            }
-        };
+        let secret = admin.ok_or_else(|| i18n::t("Skipped: it needs an administrator password"))?;
+        // Serves the password only while the installer runs.
+        let askpass = Askpass::start(secret.clone()).map_err(|e| e.to_string())?;
         let mut c = Command::new("/bin/bash");
-        c.arg(&file).current_dir(work).env("NONINTERACTIVE", "1").env("SUDO_ASKPASS", askpass)
-            .env("CHECKTOLI_PROMPT", i18n::render(&i18n::t("Checktoli needs this Mac's administrator password to install Homebrew."), i18n::lang()));
+        c.arg(&file).current_dir(work).env("NONINTERACTIVE", "1").env("SUDO_ASKPASS", askpass.program());
         // Máy mới còn phải tải Command Line Tools nên cho nhiều thời gian.
-        self.exec(&t.id, &i18n::t("Installing Homebrew (may ask for the Mac password)"), c, work, 7200, None).map_err(|e| {
+        self.exec(&t.id, &i18n::t("Installing Homebrew"), c, work, 7200, None).map_err(|e| {
             if e.contains("Need sudo access") {
-                i18n::t("An administrator account and the right password are needed (dialog cancelled, wrong password, or not an admin account)")
+                i18n::t("An administrator account and the right password are needed")
             } else {
                 e
             }
@@ -594,29 +645,44 @@ impl Installer {
         Ok(())
     }
 
-    /// Đã có Homebrew thì bảo đảm Terminal thấy nó.
-    fn after_present(&self, t: &Tool) {
+    /// Đã có Homebrew thì bảo đảm Terminal thấy nó. Returns whether the tool's command now works.
+    fn after_present(&self, t: &Tool) -> Option<bool> {
         if let (Install::Homebrew { .. }, Some(prefix)) = (&t.install, brew_prefix()) {
             if let Err(e) = ensure_shellenv(&home().join(".zprofile"), &prefix) {
                 self.note(&format!("{}: could not write ~/.zprofile: {e}", t.id));
             }
         }
+        register_command(t)
     }
 
     /// Cài lần lượt. Một mục hỏng không chặn các mục sau. `checked` báo ngay trạng thái mới của từng mục.
-    pub fn run(&self, tools: &[Tool], os_major: u32, checked: &dyn Fn(&Tool, Check)) {
+    /// `admin` = None skips what needs an administrator password, and what depends on it.
+    pub fn run(&self, tools: &[Tool], os_major: u32, admin: Option<Arc<Secret>>, checked: &dyn Fn(&Tool, Check)) {
         for t in tools {
             self.set(&t.id, "queued", i18n::t("Waiting"));
         }
+        let mut no_admin: Vec<&str> = Vec::new();
         for t in tools {
             if self.cancel.load(Relaxed) {
                 self.set(&t.id, "skipped", i18n::t("Stopped"));
                 continue;
             }
             self.set(&t.id, "running", i18n::t("Checking…"));
-            if check(t).state == State::Installed {
-                self.after_present(t);
-                self.set(&t.id, "skipped", i18n::t("Already installed, skipped"));
+            let unreachable = |t: &Tool| tr!("Installed, but a new Terminal window still cannot run {0}", command_of(t).unwrap_or_default());
+            let before = check(t);
+            if before.state == State::Installed {
+                let on_path = self.after_present(t) != Some(false);
+                checked(t, Check { on_path, ..before });
+                if on_path {
+                    self.set(&t.id, "skipped", i18n::t("Already installed, skipped"));
+                } else {
+                    self.set(&t.id, "failed", unreachable(t));
+                }
+                continue;
+            }
+            if admin.is_none() && (needs_admin(t) || t.requires.iter().any(|r| no_admin.contains(&r.as_str()))) {
+                no_admin.push(&t.id);
+                self.set(&t.id, "skipped", i18n::t("Skipped: it needs an administrator password"));
                 continue;
             }
             if let Some(need) = tools.iter().find(|x| t.requires.contains(&x.id) && check(x).state != State::Installed) {
@@ -637,21 +703,22 @@ impl Installer {
             }
             let work = std::env::temp_dir().join(format!("checktoli-install-{}-{}", std::process::id(), t.id));
             let _ = fs::remove_dir_all(&work);
-            let result = fs::create_dir_all(&work).map_err(|e| e.to_string()).and_then(|()| self.install_one(t, os_major, &work));
+            let result = fs::create_dir_all(&work).map_err(|e| e.to_string()).and_then(|()| self.install_one(t, os_major, &work, admin.as_ref()));
             // Không xóa nếu DMG còn gắn, tránh đụng vào ổ đang mở.
             if !work.join("mnt").read_dir().is_ok_and(|mut d| d.next().is_some()) {
                 let _ = fs::remove_dir_all(&work);
             }
-            let after = check(t);
+            let mut after = check(t);
             if after.state == State::Installed {
-                self.after_present(t);
+                after.on_path = self.after_present(t) != Some(false);
             }
             checked(t, after.clone());
             match (result, after.state) {
-                (Ok(()), State::Installed) => {
+                (Ok(()), State::Installed) if after.on_path => {
                     let todo = t.note.as_deref().map(|n| format!(". {}", i18n::t(n))).unwrap_or_default();
                     self.set(&t.id, "done", format!("{}{todo}", tr!("Installed {0}", after.version)));
                 }
+                (Ok(()), State::Installed) => self.set(&t.id, "failed", unreachable(t)),
                 (Ok(()), _) => self.set(&t.id, "failed", tr!("The installer finished but the check still fails. {0}", after.detail)),
                 (Err(e), _) => self.set(&t.id, "failed", e),
             }
@@ -691,7 +758,7 @@ mod tests {
 
     #[test]
     fn missing_and_broken_are_never_installed() {
-        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), probes: vec![], requires: vec![], team: None, app_cli: None, link: false, note: None, install: Install::AppStore { id: "1".into() } };
+        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), probes: vec![], requires: vec![], team: None, app_cli: None, note: None, needs: vec![], helper: None, install: Install::AppStore { id: "1".into() } };
         assert_eq!(check(&tool(Some("Khong Co.app"), None)).state, State::Missing);
         assert_eq!(check(&tool(None, Some("khong-co-lenh-nay"))).state, State::Missing);
         let dir = std::env::temp_dir().join(format!("kt-app-{}/X.app/Contents", std::process::id()));
