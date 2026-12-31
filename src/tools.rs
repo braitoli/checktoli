@@ -56,6 +56,8 @@ pub struct Tool {
     /// Permissions, sign-ins and settings the tool needs before it is usable (see ready.rs).
     #[serde(default)]
     pub needs: Vec<String>,
+    /// The name macOS lists for Accessibility and Screen Recording when a helper app holds them.
+    pub helper: Option<String>,
     pub install: Install,
 }
 
@@ -756,7 +758,7 @@ mod tests {
 
     #[test]
     fn missing_and_broken_are_never_installed() {
-        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), probes: vec![], requires: vec![], team: None, app_cli: None, note: None, needs: vec![], install: Install::AppStore { id: "1".into() } };
+        let tool = |app: Option<&str>, cli: Option<&str>| Tool { id: "x".into(), name: "x".into(), app: app.map(Into::into), cli: cli.map(Into::into), probes: vec![], requires: vec![], team: None, app_cli: None, note: None, needs: vec![], helper: None, install: Install::AppStore { id: "1".into() } };
         assert_eq!(check(&tool(Some("Khong Co.app"), None)).state, State::Missing);
         assert_eq!(check(&tool(None, Some("khong-co-lenh-nay"))).state, State::Missing);
         let dir = std::env::temp_dir().join(format!("kt-app-{}/X.app/Contents", std::process::id()));

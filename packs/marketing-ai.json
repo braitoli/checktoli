@@ -2,7 +2,7 @@
   "id": "marketing-ai",
   "name": "Marketing + AI Agent",
   "tools": [
-    {"id": "orca", "name": "Orca", "app": "Orca.app", "team": "6CX3WHS9HZ", "app_cli": "Contents/Resources/bin/orca",
+    {"id": "orca", "name": "Orca", "app": "Orca.app", "team": "6CX3WHS9HZ", "helper": "Orca Computer Use", "app_cli": "Contents/Resources/bin/orca",
      "needs": ["accessibility", "screen_recording", "notifications", "login"],
      "install": {"type": "url", "url": "https://github.com/stablyai/orca/releases/latest/download/orca-macos-arm64.dmg", "url_intel": "https://github.com/stablyai/orca/releases/latest/download/orca-macos-x64.dmg"}},
     {"id": "agy", "name": "AGY CLI", "cli": "agy", "needs": ["login"],

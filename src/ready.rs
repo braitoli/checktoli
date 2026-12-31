@@ -106,6 +106,10 @@ fn need_item(tool: &Tool, need: &str, app: Option<&Path>) -> Item {
     // System Settings lists apps by their file name (CuaDriver), not by the name in our list.
     let listed = app.and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tool.name.clone());
     let found = detect(tool, need, app);
+    let listed = match &tool.helper {
+        Some(helper) if matches!(need, "accessibility" | "screen_recording") => helper.clone(),
+        _ => listed,
+    };
     let open_app = || action("open_app", tr!("Open {0}", name));
     let settings = || action(format!("settings:{need}"), t("Open System Settings"));
     let press = |label: String| tr!("Press \"{0}\".", label);
@@ -247,6 +251,15 @@ pub fn act(tool: &Tool, key: &str, id: &str, file: &Path) {
         "open_app" => {
             if let Some(app) = tools::installed_app(tool) {
                 let _ = sys::run("/usr/bin/open", &[&app.display().to_string()], 20);
+                let permission = match key { "accessibility" => Some("accessibility"), "screen_recording" => Some("screenshots"), _ => None };
+                // Orca's own setup screen for its helper; it needs the app to be up.
+                if let (Some(_), Some(permission), Some(cli)) = (&tool.helper, permission, &tool.app_cli) {
+                    let cli = app.join(cli).display().to_string();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(6));
+                        let _ = sys::run(&cli, &["computer", "permissions", "--id", permission], 60);
+                    });
+                }
             }
         }
         "fix_path" => {
