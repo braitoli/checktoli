@@ -3,7 +3,8 @@ use crate::collect::Expect;
 use crate::i18n::{self, t};
 use crate::model::{item, summary, Status, Status::*};
 use crate::session::Session;
-use crate::{fixtures, k, models, stress, sys, tools, tr};
+use crate::admin::{self, Secret};
+use crate::{fixtures, k, models, ready, setup, stress, sys, tools, tr};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -23,6 +24,8 @@ pub struct App {
     installer: tools::Installer,
     /// Kết quả kiểm gói gần nhất; kiểm lại tốn vài giây nên không làm mỗi lần hỏi tiến độ
     checked: Mutex<(String, Vec<tools::Check>, &'static str)>,
+    /// A verified password waiting for the next install run, and the number of wrong ones.
+    admin: Mutex<(Option<Arc<Secret>>, u32)>,
 }
 
 impl App {
@@ -32,7 +35,7 @@ impl App {
         if let Some(code) = std::env::var("CHECKTOLI_LANG").ok().or_else(|| saved?["language"].as_str().map(String::from)) {
             i18n::set_lang(&code);
         }
-        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default() })
+        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default(), admin: Mutex::default() })
     }
 
     fn state(&self) -> Value {
@@ -127,7 +130,7 @@ impl App {
             "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
             "pack": pack.id,
             "tools": pack.tools.iter().zip(&checked.1).map(|(t, c)| json!({"id": t.id, "name": t.name, "state": c.state, "version": c.version,
-                "detail": c.detail, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
+                "detail": c.detail, "onPath": c.on_path, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
                 "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
             "appStore": checked.2,
             "busy": self.installer.busy.load(Relaxed),
@@ -148,7 +151,9 @@ impl App {
             let chosen = tools::with_requirements(&pack.tools, &ids);
             let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
             // Cập nhật từng dòng ngay khi xong, không đợi cả lượt.
-            app.installer.run(&chosen, os, &|t, check| {
+            // Taken, not kept: the password is wiped when this run ends.
+            let secret = app.admin.lock().unwrap().0.take();
+            app.installer.run(&chosen, os, secret, &|t, check| {
                 let mut checked = app.checked.lock().unwrap();
                 if checked.0 == pack.id {
                     if let Some(i) = pack.tools.iter().position(|x| x.id == t.id) {
@@ -163,6 +168,56 @@ impl App {
             app.tool_state(&pack.id, true);
             app.installer.busy.store(false, Relaxed);
         });
+    }
+
+    fn confirmations(&self) -> PathBuf {
+        ready::support_dir().join("confirmed.json")
+    }
+
+    /// Set when something still to be installed needs sudo and no password has been verified yet.
+    fn needs_password(&self, pack_id: &str, ids: &[String]) -> Option<Value> {
+        if self.installer.busy.load(Relaxed) || self.admin.lock().unwrap().0.is_some() {
+            return None;
+        }
+        let pack = tools::packs().into_iter().find(|p| p.id == pack_id)?;
+        let names: Vec<String> = tools::with_requirements(&pack.tools, ids).iter()
+            .filter(|t| tools::needs_admin(t) && tools::check(t).state != tools::State::Installed).map(|t| t.name.clone()).collect();
+        if names.is_empty() {
+            return None;
+        }
+        self.admin.lock().unwrap().1 = 0;
+        Some(json!({ "tools": names.join(", "), "isAdmin": admin::is_admin() }))
+    }
+
+    /// The default settings and, with `apply`, the result of setting them.
+    fn setup_state(&self, simulated: bool, apply: bool) -> Value {
+        let laptop = setup::is_laptop();
+        let apps = setup::dock_apps(&tools::app_dirs());
+        let backups = ready::support_dir().join("Backups");
+        let mut log: Vec<String> = Vec::new();
+        // Simulated data never changes the real Mac.
+        if apply && !simulated {
+            if laptop {
+                log.push(if setup::enable_tap_to_click() { t("Tap to click is on") } else { t("Could not turn on tap to click") });
+            }
+            match setup::apply_dock(&backups, &apps) {
+                Ok(setup::DockChange { removed, added, backup }) => {
+                    if !removed.is_empty() {
+                        log.push(tr!("Removed from the Dock: {0}", removed.join(", ")));
+                    }
+                    if !added.is_empty() {
+                        log.push(tr!("Added to the Dock: {0}", added.join(", ")));
+                    }
+                    match backup {
+                        Some(file) => log.push(tr!("The previous Dock is saved in {0}", file.display())),
+                        None => log.push(t("The Dock is already as wanted")),
+                    }
+                }
+                Err(e) => log.push(e),
+            }
+        }
+        json!({ "laptop": laptop, "tapOn": laptop && setup::tap_to_click_on(),
+            "add": apps.iter().map(|a| a.name()).collect::<Vec<_>>().join(", "), "log": log })
     }
 
     /// Runs a request and translates the reply into the current language.
@@ -231,10 +286,42 @@ impl App {
             }
             "tools" => self.tool_state(&text("pack"), body["fresh"].as_bool().unwrap_or(false)),
             "install" => {
-                let ids = body["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                let ids: Vec<String> = body["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                if text("adminMode") == "skip" {
+                    self.admin.lock().unwrap().0 = None;
+                } else if let Some(ask) = self.needs_password(&text("pack"), &ids) {
+                    let mut state = self.tool_state(&text("pack"), false);
+                    state["needAdmin"] = ask;
+                    return state;
+                }
                 self.start_install(&text("pack"), ids);
                 self.tool_state(&text("pack"), false)
             }
+            "admin_password" => {
+                let secret = Secret::new(text("password"));
+                let ok = !self.installer.busy.load(Relaxed) && admin::verify(&secret);
+                let mut held = self.admin.lock().unwrap();
+                if ok {
+                    *held = (Some(Arc::new(secret)), 0);
+                } else {
+                    held.1 += 1;
+                }
+                json!({ "ok": ok, "wrong": held.1 })
+            }
+            "admin_forget" => {
+                *self.admin.lock().unwrap() = (None, 0);
+                json!({})
+            }
+            "ready" | "ready_act" => {
+                let tool = tools::packs().into_iter().filter(|p| p.id == text("pack")).flat_map(|p| p.tools).find(|t| t.id == text("id"));
+                let Some(tool) = tool else { return json!({}) };
+                let file = self.confirmations();
+                if path == "ready_act" && !self.installer.busy.load(Relaxed) {
+                    ready::act(&tool, &text("key"), &text("action"), &file);
+                }
+                ready::report(&tool, &file)
+            }
+            "setup" => self.setup_state(body["fixture"].as_str().is_some_and(|f| !f.is_empty()), body["apply"].as_bool().unwrap_or(false)),
             "install_cancel" => {
                 self.installer.cancel.store(true, Relaxed);
                 self.tool_state(&text("pack"), false)

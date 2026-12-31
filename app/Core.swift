@@ -40,8 +40,11 @@ struct PackRef: Decodable, Identifiable {
 
 struct ToolItem: Decodable, Identifiable {
     let id, name, state, version, detail: String
-    let appStore: Bool
+    let appStore, onPath: Bool
     let phase, message, note: String?
+
+    /// Installed and, if it has a command, callable from Terminal.
+    var complete: Bool { state == "installed" && onPath }
 }
 
 struct ToolState: Decodable {
@@ -50,6 +53,42 @@ struct ToolState: Decodable {
     let tools: [ToolItem]
     let appStore: String
     let busy: Bool
+    let needAdmin: NeedAdmin?
+}
+
+/// The run cannot start without an administrator password (or skipping what needs it).
+struct NeedAdmin: Decodable {
+    let tools: String
+    let isAdmin: Bool
+}
+
+struct AdminReply: Decodable {
+    let ok: Bool
+    let wrong: Int
+}
+
+struct ReadyAction: Decodable, Identifiable {
+    let id, label: String
+}
+
+struct ReadyItem: Decodable, Identifiable {
+    let key, title, status, label: String
+    let steps: [String]
+    let actions: [ReadyAction]
+    var id: String { key }
+}
+
+/// The checklist of one tool.
+struct ReadyReport: Decodable {
+    let id, name, summary: String
+    let ready: Bool
+    let items: [ReadyItem]
+}
+
+struct SetupState: Decodable {
+    let laptop, tapOn: Bool
+    let add: String
+    let log: [String]
 }
 
 struct Language: Decodable, Identifiable {

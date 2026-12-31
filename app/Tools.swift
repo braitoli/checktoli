@@ -7,10 +7,15 @@ struct ToolsView: View {
     @State private var chosen: Set<String> = []
     @State private var timer: Timer?
     @State private var autoinstall = ProcessInfo.processInfo.environment["KT_AUTOINSTALL"] == "1"
+    @State private var sheet: ToolSheet?
+    /// Tests only: opens one tool's checklist ("claude") or the default settings ("defaults").
+    @State private var autoopen = ProcessInfo.processInfo.environment["KT_SETUP"]
+    /// What the pending password question was asked for.
+    @State private var asked: [String] = []
 
     private var tools: [ToolItem] { state?.tools ?? [] }
     private var busy: Bool { state?.busy ?? false }
-    private var pending: [ToolItem] { tools.filter { $0.state != "installed" } }
+    private var pending: [ToolItem] { tools.filter { !$0.complete } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -18,6 +23,7 @@ struct ToolsView: View {
                 Button { model.screen = model.report.started ? .main : .start } label: { Label(L("Back"), systemImage: "chevron.left") }
                 Text(L("Install tool packs")).font(.title2.bold())
                 Spacer()
+                Button { sheet = .defaults } label: { Label(L("Default settings"), systemImage: "gearshape") }
                 if let s = state {
                     Picker(L("Pack"), selection: Binding(get: { s.pack }, set: { load($0, fresh: true) })) {
                         ForEach(s.packs) { Text($0.name).tag($0.id) }
@@ -65,6 +71,16 @@ struct ToolsView: View {
         .onAppear { load("", fresh: true) }
         .onChange(of: model.lang) { _ in send("tools") }
         .onDisappear { timer?.invalidate() }
+        .sheet(item: $sheet, onDismiss: { if let s = state, !s.busy { load(s.pack, fresh: true) } }) { which in
+            switch which {
+            case .tool(let id):
+                ToolSetupSheet(pack: state?.pack ?? "", id: id, install: { sheet = nil; install([id]) }).environmentObject(model)
+            case .defaults:
+                DefaultsSheet().environmentObject(model)
+            case .password(let need):
+                PasswordSheet(need: need, done: { skip in sheet = nil; install(asked, skipAdmin: skip) }).environmentObject(model)
+            }
+        }
     }
 
     private var summary: String {
@@ -77,18 +93,21 @@ struct ToolsView: View {
 
     private func row(_ t: ToolItem) -> some View {
         let installed = t.state == "installed"
-        let failed = t.phase == "failed" || t.state == "broken"
+        let failed = t.phase == "failed" || t.state == "broken" || (installed && !t.onPath)
         return HStack(alignment: .top, spacing: 12) {
             Toggle("", isOn: Binding(get: { chosen.contains(t.id) }, set: { on in
                 if on { chosen.insert(t.id) } else { chosen.remove(t.id) }
             }))
-            .labelsHidden().disabled(installed || busy)
-            Image(systemName: installed ? "checkmark.circle.fill" : failed ? "xmark.octagon.fill" : t.phase == "running" ? "arrow.down.circle" : "circle.dashed")
-                .foregroundColor(installed ? .green : failed ? .red : .secondary)
+            .labelsHidden().disabled(t.complete || busy)
+            Image(systemName: t.complete ? "checkmark.circle.fill" : failed ? "xmark.octagon.fill" : t.phase == "running" ? "arrow.down.circle" : "circle.dashed")
+                .foregroundColor(t.complete ? .green : failed ? .red : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.name + (t.appStore ? " · App Store" : "")).fontWeight(.medium)
                 Text(installed ? L("Installed {0}", t.version) : t.state == "broken" ? L("Broken install: {0}", t.detail) : L("Not installed"))
                     .font(.callout).foregroundColor(.secondary)
+                if installed && !t.onPath {
+                    Text(L("A new Terminal window cannot run its command yet. Press \"{0}\".", L("Set up"))).font(.callout).foregroundColor(.red)
+                }
                 if installed, t.message == nil, let n = t.note { Text(n).font(.callout).foregroundColor(.secondary) }
                 if let m = t.message { Text(m).font(.callout).foregroundColor(failed ? .red : .secondary).textSelection(.enabled) }
             }
@@ -101,12 +120,14 @@ struct ToolsView: View {
                     Button(L("Install")) { install([t.id]) }.disabled(busy)
                 }
             }
+            Button { sheet = .tool(t.id) } label: { Label(L("Set up"), systemImage: "checklist") }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
-    private func install(_ ids: [String]) {
-        send("install", ["ids": ids])
+    private func install(_ ids: [String], skipAdmin: Bool = false) {
+        asked = ids
+        send("install", ["ids": ids, "adminMode": skipAdmin ? "skip" : ""])
     }
 
     private func send(_ path: String, _ body: [String: Any] = [:]) {
@@ -121,8 +142,12 @@ struct ToolsView: View {
 
     private func load(_ pack: String, fresh: Bool) {
         Core.call(ToolState.self, "tools", ["pack": pack, "fresh": fresh]) {
-            chosen = Set($0.tools.filter { $0.state != "installed" }.map { $0.id })
+            chosen = Set($0.tools.filter { !$0.complete }.map { $0.id })
             apply($0)
+            if let want = autoopen {
+                autoopen = nil
+                sheet = want == "defaults" ? .defaults : .tool(want)
+            }
             if autoinstall {
                 autoinstall = false
                 install([])
@@ -132,7 +157,8 @@ struct ToolsView: View {
 
     private func apply(_ s: ToolState) {
         state = s
-        chosen.subtract(s.tools.filter { $0.state == "installed" }.map { $0.id })
+        if let need = s.needAdmin { sheet = .password(need) }
+        chosen.subtract(s.tools.filter { $0.complete }.map { $0.id })
         timer?.invalidate()
         if s.busy {
             timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { _ in send("tools") }

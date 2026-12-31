@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let path = env["KT_SNAPSHOT"] {
             window.setContentSize(NSSize(width: 1080, height: Double(env["KT_HEIGHT"] ?? "") ?? 740))
             Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                guard let view = self?.window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                guard let view = (self?.window.attachedSheet ?? self?.window)?.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                 view.cacheDisplay(in: view.bounds, to: image)
                 try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
