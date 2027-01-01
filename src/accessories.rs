@@ -1127,7 +1127,7 @@ pub fn run_fake_capacity_probe(
             stamp_probe_block(&mut buf, nonce, file_id, block_idx);
             f.write_all(&buf).map_err(|e| tr!("Probe write failed: {0}", e))?;
             written_blocks += 1;
-            if written_blocks % 8 == 0 || written_blocks == actual_blocks {
+            if written_blocks.is_multiple_of(8) || written_blocks == actual_blocks {
                 let pct = (written_blocks as f64 / actual_blocks as f64) * 50.0;
                 progress(
                     t("Writing tagged probe blocks…"),
@@ -1162,7 +1162,7 @@ pub fn run_fake_capacity_probe(
                 BlockVerify::Corrupted => corrupted += 1,
             }
             verified_blocks += 1;
-            if verified_blocks % 8 == 0 || verified_blocks == actual_blocks as u64 {
+            if verified_blocks.is_multiple_of(8) || verified_blocks == actual_blocks as u64 {
                 let pct = 50.0 + (verified_blocks as f64 / actual_blocks as f64) * 50.0;
                 progress(
                     t("Verifying probe checksums…"),
