@@ -2,9 +2,11 @@
 //! each with numbered steps and a button that opens the right place. macOS does not let an app
 //! grant privacy permissions or read those of other apps, so those are confirmed by the user and
 //! always labelled as such; nothing here edits TCC.
-use crate::i18n::t;
-use crate::tools::{self, Check, State, Tool};
+use crate::i18n::{self, t};
+use crate::model::{Item as ScanItem, Status as ScanStatus};
+use crate::tools::{self, Check, Install, State, Tool};
 use crate::{k, sys, tr};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -226,6 +228,232 @@ fn items(tool: &Tool, check: &Check, file: &Path) -> Vec<Item> {
         }
     }
     items
+}
+
+/// Structured description of a check or setup step that strictly requires macOS GUI / TCC / physical access.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GuiLimitation {
+    pub key: String,
+    pub title: String,
+    pub reason: String,
+    pub settings_url: Option<String>,
+    pub manual_steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReadinessItemSummary {
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    pub gui_only: bool,
+    pub settings_url: Option<String>,
+    pub steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ToolReadiness {
+    /// "ready" | "needs_setup" | "needs_manual_gui_setup" | "not_installed" | "partial"
+    pub status: &'static str,
+    pub ready: bool,
+    pub missing_requirements: Vec<String>,
+    pub limitations: Vec<GuiLimitation>,
+    pub items: Vec<ReadinessItemSummary>,
+}
+
+/// True when resolving this readiness requirement requires a macOS Aqua GUI session, TCC approval, or interactive sign-in.
+pub fn is_gui_only_need(need: &str) -> bool {
+    matches!(
+        need,
+        "accessibility"
+            | "input_monitoring"
+            | "screen_recording"
+            | "camera"
+            | "microphone"
+            | "notifications"
+            | "vietnamese_input"
+            | "login"
+            | "running"
+    )
+}
+
+fn gui_limitation_reason(tool: &Tool, need: &str) -> String {
+    match need {
+        "accessibility" | "input_monitoring" | "screen_recording" | "camera" | "microphone" => {
+            format!("macOS TCC privacy permission ({need}) cannot be granted over SSH; requires interactive approval in System Settings.")
+        }
+        "notifications" => {
+            "macOS notification permission must be enabled in System Settings inside a GUI session.".into()
+        }
+        "vietnamese_input" => {
+            "Removing a built-in macOS Vietnamese input source requires System Settings > Keyboard in a GUI session.".into()
+        }
+        "login" if tool.cli.is_some() => {
+            format!("Interactive account/OAuth sign-in for {} requires browser or interactive terminal login.", tool.name)
+        }
+        "login" => {
+            format!("Signing in to {} requires launching the desktop app in a macOS GUI session.", tool.name)
+        }
+        "running" => {
+            format!("Launching {} as a menu-bar / desktop app requires an active macOS Aqua GUI session.", tool.name)
+        }
+        _ => "Requires interactive macOS GUI session.".into(),
+    }
+}
+
+/// Shared readiness classification used by headless CLI (`status`, `list`, `setup`/`check`, `install`).
+/// Never reports a tool as `ready` if any GUI permission, sign-in, or CLI requirement is still open.
+pub fn classify_tool_readiness(tool: &Tool, check: &Check, file: &Path) -> ToolReadiness {
+    let lang = i18n::lang();
+    let r = |s: &str| i18n::render(s, lang);
+    let raw_items = items(tool, check, file);
+    let mut item_views = Vec::with_capacity(raw_items.len());
+    let mut missing_requirements = Vec::new();
+    let mut limitations = Vec::new();
+
+    if check.state == State::Missing {
+        if let Install::AppStore { id } = &tool.install {
+            let url = format!("macappstore://apps.apple.com/app/id{id}");
+            limitations.push(GuiLimitation {
+                key: "app_store".into(),
+                title: format!("Mac App Store installation ({})", tool.name),
+                reason: "Mac App Store apps cannot be purchased or installed over SSH; requires macOS App Store GUI with an Apple ID.".into(),
+                settings_url: Some(url.clone()),
+                manual_steps: vec![
+                    "Sign in to the Mac App Store with an Apple ID in a macOS GUI session.".into(),
+                    format!("Open {url} and click Get/Install."),
+                    format!("Re-run `checktoli-cli check --tool {}` to verify.", tool.id),
+                ],
+            });
+        }
+    }
+
+    for it in raw_items {
+        let is_done = done(it.status);
+        let gui_only = is_gui_only_need(&it.key);
+        let url = settings_url(&it.key).map(String::from);
+        let rendered_title = r(&it.title);
+        let rendered_steps: Vec<String> = if is_done { Vec::new() } else { it.steps.iter().map(|s| r(s)).collect() };
+
+        if !is_done {
+            if gui_only && check.state == State::Installed {
+                limitations.push(GuiLimitation {
+                    key: it.key.clone(),
+                    title: rendered_title.clone(),
+                    reason: gui_limitation_reason(tool, &it.key),
+                    settings_url: url.clone(),
+                    manual_steps: rendered_steps.clone(),
+                });
+            } else if it.key != "installed" {
+                missing_requirements.push(it.key.clone());
+            } else if check.state == State::Broken {
+                missing_requirements.push(format!("broken: {}", r(&check.detail)));
+            } else {
+                missing_requirements.push("installed".into());
+            }
+        }
+
+        let display_status = if !is_done && gui_only && check.state == State::Installed {
+            "limitation"
+        } else {
+            it.status
+        };
+        item_views.push(ReadinessItemSummary {
+            key: it.key,
+            title: rendered_title,
+            status: display_status.into(),
+            gui_only,
+            settings_url: url,
+            steps: rendered_steps,
+        });
+    }
+
+    let status = match check.state {
+        State::Missing => "not_installed",
+        State::Broken => "partial",
+        State::Installed => {
+            if !missing_requirements.is_empty() {
+                "needs_setup"
+            } else if !limitations.is_empty() {
+                "needs_manual_gui_setup"
+            } else {
+                "ready"
+            }
+        }
+    };
+
+    ToolReadiness {
+        status,
+        ready: status == "ready",
+        missing_requirements,
+        limitations,
+        items: item_views,
+    }
+}
+
+/// Classifies unchecked hardware/GUI/hands-on `scan` items that cannot be executed headlessly over SSH.
+pub fn scan_item_limitation(item: &ScanItem) -> Option<GuiLimitation> {
+    if item.status != ScanStatus::NotChecked {
+        return None;
+    }
+    let lang = i18n::lang();
+    let r = |s: &str| i18n::render(s, lang);
+    let (reason, url) = match item.id.as_str() {
+        "icloud" => (
+            "Requires inspecting Apple Account sign-in state in System Settings GUI.",
+            Some("x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings"),
+        ),
+        "erase" => (
+            "Erase All Content and Settings and Setup Assistant activation require physical/GUI interaction.",
+            Some("x-apple.systempreferences:com.apple.Transfer-Reset-Settings.extension"),
+        ),
+        "parts" => (
+            "Parts & Service history is only exposed inside System Settings > General > About GUI.",
+            Some("x-apple.systempreferences:com.apple.SystemProfiler.AboutExtension"),
+        ),
+        "coverage" => (
+            "Apple warranty lookup requires interactive verification in a web browser.",
+            Some("https://checkcoverage.apple.com/"),
+        ),
+        "recovery" | "diagnostics" => (
+            "Requires rebooting the Mac into macOS Recovery / Apple Diagnostics locally.",
+            None,
+        ),
+        "dep_server" => (
+            "Apple DEP enrollment query requires administrator privileges (re-run `scan --admin` with sudo credentials, or use Advanced Check in GUI).",
+            None,
+        ),
+        "firmware" => (
+            "Intel firmware password check requires administrator privileges (`scan --admin`) or booting with Option held.",
+            None,
+        ),
+        "exterior" => (
+            "Requires physical inspection of the Mac enclosure, screws, ports, and case serial.",
+            None,
+        ),
+        "speakers" | "keyboard" | "trackpad" | "forceclick" | "screen" | "mic" | "camera" | "touchid" => (
+            "Interactive hardware / audio / display / biometric test requires local GUI and physical presence.",
+            if item.id == "touchid" {
+                Some("x-apple.systempreferences:com.apple.Touch-ID-Settings.extension")
+            } else {
+                None
+            },
+        ),
+        id if id.starts_with("port_") => (
+            "Physical port verification requires plugging a cable or device into this port locally.",
+            None,
+        ),
+        "cpu" | "gpu" | "fan" | "memory" | "speed" => return None,
+        _ => return None,
+    };
+    let note = r(&item.note);
+    let manual_steps = if note.is_empty() { Vec::new() } else { vec![note] };
+    Some(GuiLimitation {
+        key: item.id.clone(),
+        title: r(&item.title),
+        reason: reason.into(),
+        settings_url: url.map(String::from),
+        manual_steps,
+    })
 }
 
 /// The checklist of one tool. `file` holds what the user has confirmed on this Mac.

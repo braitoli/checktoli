@@ -146,6 +146,8 @@ pub struct UninstallInfo {
 pub struct Installer {
     pub busy: AtomicBool,
     pub cancel: AtomicBool,
+    /// When true (SSH / UI-less CLI), never launch GUI apps (App Store, AppleEvents dialogs) and emit structured LIMITATION phases.
+    pub headless: bool,
     pub steps: Mutex<HashMap<String, Step>>,
     /// Persistent install log path; `None` disables disk logging (in tests).
     pub log: Option<PathBuf>,
@@ -321,8 +323,17 @@ pub fn sweep_stale_artifacts() {
 
 /// Reads pack definitions bundled inside the app (they control which commands can run).
 fn pack_dir() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("Resources/packs")));
-    beside.filter(|d| d.is_dir()).or_else(|| cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("packs")))
+    let exe = std::env::current_exe().ok()?;
+    let real = fs::canonicalize(&exe).unwrap_or(exe);
+    let beside = real.parent()?.parent()?.join("Resources/packs");
+    if beside.is_dir() {
+        return Some(beside);
+    }
+    let manifest_packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+    if (cfg!(debug_assertions) || real.starts_with(env!("CARGO_MANIFEST_DIR"))) && manifest_packs.is_dir() {
+        return Some(manifest_packs);
+    }
+    None
 }
 
 pub fn packs() -> Vec<Pack> {
@@ -671,6 +682,14 @@ pub fn register_command(t: &Tool) -> Option<bool> {
     Some(shellpath::ensure(&home(), &name, &dir).unwrap_or(false))
 }
 
+/// Ensures both Homebrew `shellenv` (when applicable) and the tool's CLI are reachable in a new login shell.
+pub fn register_tool_path(t: &Tool) -> Option<bool> {
+    if let (Install::Homebrew { .. }, Some(prefix)) = (&t.install, brew_prefix()) {
+        let _ = shellpath::ensure_brew_shellenv(&home(), &prefix);
+    }
+    register_command(t)
+}
+
 /// Checks the whole pack in parallel because `codesign` on large bundles takes several seconds.
 pub fn check_all(tools: &[Tool]) -> Vec<Check> {
     let mut checks: Vec<Check> = std::thread::scope(|s| {
@@ -957,6 +976,14 @@ fn move_to_trash_or_delete(path: &Path, label: &str, trash_dir: &Path) -> Result
 impl Installer {
     pub fn with_log(path: PathBuf) -> Self {
         Self { log: Some(path), ..Default::default() }
+    }
+
+    pub fn with_log_headless(path: PathBuf) -> Self {
+        Self { headless: true, log: Some(path), ..Default::default() }
+    }
+
+    pub fn headless() -> Self {
+        Self { headless: true, ..Default::default() }
     }
 
     fn scrub(&self, text: &str) -> String {
@@ -1446,6 +1473,17 @@ impl Installer {
                 continue;
             }
             if let Install::AppStore { id } = &t.install {
+                if self.headless {
+                    self.set(
+                        &t.id,
+                        "limitation",
+                        format!(
+                            "LIMITATION (GUI required): {} is distributed only via the Mac App Store. Sign in to the App Store in a macOS GUI session and install macappstore://apps.apple.com/app/id{}",
+                            t.name, id
+                        ),
+                    );
+                    continue;
+                }
                 let msg = match app_store_signed_in() {
                     "no" => i18n::t("Sign in to the App Store with an Apple ID, then use the App Store button on this row."),
                     state => {
@@ -1525,8 +1563,9 @@ impl Installer {
             }
             std::thread::sleep(Duration::from_millis(150));
         }
-        // Background menu-bar utilities (`LSUIElement`) or helper daemons often ignore AppleEvents; send SIGTERM cleanly.
-        if is_app_running(app_path) && (is_agent || bundle_id.is_empty() || t.helper.is_some()) {
+        // Background menu-bar utilities (`LSUIElement`), helper daemons, or headless SSH sessions
+        // where AppleEvents cannot reach WindowServer: fall back cleanly to SIGTERM.
+        if is_app_running(app_path) && (self.headless || is_agent || bundle_id.is_empty() || t.helper.is_some()) {
             let inside = app_path.join("Contents/MacOS/").display().to_string();
             let mut pkill = Command::new("/usr/bin/pkill");
             pkill.args(["-TERM", "-f", &inside]);

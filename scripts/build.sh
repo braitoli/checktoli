@@ -11,7 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist/obj
 
 for pair in aarch64:arm64 x86_64:x86_64; do
     rust=${pair%:*}-apple-darwin arch=${pair#*:}
-    cargo build --release --lib --target "$rust"
+    cargo build --release --lib --bin checktoli --target "$rust"
     xcrun swiftc -O -whole-module-optimization -parse-as-library \
         -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" \
         -import-objc-header app/bridge.h app/*.swift \
@@ -21,17 +21,21 @@ for pair in aarch64:arm64 x86_64:x86_64; do
 done
 lipo -create dist/obj/Checktoli-arm64 dist/obj/Checktoli-x86_64 -output "$app/Contents/MacOS/checktoli"
 strip -x "$app/Contents/MacOS/checktoli"
+lipo -create target/aarch64-apple-darwin/release/checktoli target/x86_64-apple-darwin/release/checktoli -output "$app/Contents/MacOS/checktoli-cli"
+strip -x "$app/Contents/MacOS/checktoli-cli"
 cp scripts/Info.plist "$app/Contents/Info.plist"
 [ -f assets/AppIcon.icns ] && cp assets/AppIcon.icns "$app/Contents/Resources/"
 cp -R packs scripts/lproj/*.lproj "$app/Contents/Resources/"
 cp GUIDE.md LICENSE "$out/"
 rm -rf dist/obj
+codesign --force --sign - "$app/Contents/MacOS/checktoli-cli"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 
 name="Checktoli-v$ver-macos-universal"
 ditto -c -k --keepParent "$out" "dist/$name.zip"
 hdiutil create -quiet -volname Checktoli -fs HFS+ -format UDZO -srcfolder "$out" "dist/$name.dmg"
 (cd dist && for f in "$name.zip" "$name.dmg"; do shasum -a 256 "$f" > "$f.sha256"; done)
 lipo -archs "$app/Contents/MacOS/checktoli"
+lipo -archs "$app/Contents/MacOS/checktoli-cli"
 ls -lh dist
