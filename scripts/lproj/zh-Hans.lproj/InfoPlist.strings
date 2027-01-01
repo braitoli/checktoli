@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "显示实时画面以测试摄像头。不保存、不发送。";
 "NSMicrophoneUsageDescription" = "录制 3 秒以测试麦克风。不保存、不发送。";
 "NSFaceIDUsageDescription" = "测试触控 ID 传感器。";
+"NSBluetoothAlwaysUsageDescription" = "读取已连接蓝牙配件的电量和信号强度。不会保存或发送任何数据。";

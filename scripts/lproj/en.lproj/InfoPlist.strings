@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "Shows the live picture to test the camera. Nothing is saved or sent.";
 "NSMicrophoneUsageDescription" = "Records 3 seconds to test the microphone. Nothing is saved or sent.";
 "NSFaceIDUsageDescription" = "Tests the Touch ID sensor.";
+"NSBluetoothAlwaysUsageDescription" = "Reads battery level and signal strength of connected Bluetooth accessories. Nothing is saved or sent.";

@@ -4,7 +4,7 @@ use crate::collect::Expect;
 use crate::i18n::{self, t};
 use crate::model::{item, summary, Status, Status::*};
 use crate::session::Session;
-use crate::{fixtures, k, models, ready, setup, shellpath, stress, sys, tools, tr};
+use crate::{accessories, fixtures, k, models, ready, setup, shellpath, stress, sys, tools, tr};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
@@ -76,6 +76,7 @@ pub struct App {
     checked: Mutex<(String, Vec<tools::Check>, &'static str)>,
     /// Verified administrator password with in-memory TTL and attempt capping.
     admin: Mutex<SessionAdmin>,
+    accessories: Arc<accessories::AccessoryState>,
 }
 
 impl App {
@@ -96,6 +97,7 @@ impl App {
             installer: tools::Installer::with_log(tools::log_path()),
             checked: Mutex::default(),
             admin: Mutex::default(),
+            accessories: Arc::default(),
         })
     }
 
@@ -546,6 +548,7 @@ impl App {
             "quit" => {
                 self.job.cancel.store(true, Relaxed);
                 self.installer.cancel.store(true, Relaxed);
+                self.accessories.cancel_and_wait();
                 self.admin.lock().unwrap().invalidate();
                 // Wait for active installer/uninstaller to unwind cleanly, then sweep any remaining resources.
                 for _ in 0..160 {
@@ -559,7 +562,7 @@ impl App {
                 cleanup_after_exit();
                 json!({})
             }
-            _ => json!({ "error": t("unknown request") }),
+            _ => self.accessories.route(path, body).unwrap_or_else(|| json!({ "error": t("unknown request") })),
         }
     }
 

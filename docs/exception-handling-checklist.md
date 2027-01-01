@@ -31,7 +31,7 @@ Comprehensive exception-handling audit and remediation of `braitoli/checktoli` c
 | EX-21 | P1 | 5. Uninstall | Reverse-dependency & shared-runtime confirmation warnings (dependent pack tools + managed Homebrew formula/cask count) | `[x]` |
 | EX-22 | P0 | 6. Concurrency & Security | Unified atomic busy guard preventing concurrent Install, Uninstall, Settings Apply/Rollback, `admin_password`, and `fix_path` races | `[x]` |
 | EX-23 | P0 | 6. Concurrency & Security | Askpass hardening: >104-byte `$TMPDIR` `/tmp` fallback, single-quote escaping, special-char/Unicode passwords, 3-attempt lockout, and log redaction | `[x]` |
-| EX-24 | P0 | 6. Localization & Setup | Per-tool `Set up` checklist (`Broken` diagnostic + System Settings deep links) and 100% parity across all 10 languages (731 keys/catalog) | `[x]` |
+| EX-24 | P0 | 6. Localization & Setup | Per-tool `Set up` checklist (`Broken` diagnostic + System Settings deep links) and 100% parity across all 10 languages (865 keys/catalog) | `[x]` |
 
 ---
 
@@ -226,7 +226,7 @@ Comprehensive exception-handling audit and remediation of `braitoli/checktoli` c
   - `State::Broken` tools needed clear failure details inside `ToolSetupSheet`, and all 58 new UI/error strings required complete translations across all 10 languages.
 - **Fix & Verification**:
   - Updated `ready.rs` to show `Broken install: {0}` with a 1-click `Retry` action while preserving every System Settings deep link and numbered permission guide.
-  - Updated all 9 non-English `locales/*.json` catalogs (`vi`, `zh-Hans`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `th`) to 731 keys each; verified by all 6 tests in `tests/i18n.rs` and live 10-language switching in `E2E-1` on `marketing03`.
+  - Updated all 9 non-English `locales/*.json` catalogs (`vi`, `zh-Hans`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `th`) to 865 keys each; verified by all 6 tests in `tests/i18n.rs` and live 10-language switching in `E2E-1` on `marketing03`.
 
 ---
 

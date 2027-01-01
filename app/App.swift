@@ -30,8 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.autostart = env["KT_AUTOSTART"] == "1"
         model.detect()
-        // Kiểm thử tự động: mở thẳng màn gói công cụ, có thể bấm hộ "Cài toàn bộ gói".
+        // Automated test hooks: open tools or accessories screen directly.
         if env["KT_SCREEN"] == "tools" { model.screen = .tools }
+        if env["KT_SCREEN"] == "accessories" { model.screen = .accessories }
         // Test only: switch languages the way the picker does, one every 12 seconds ("vi,ja").
         for (i, code) in (env["KT_SET_LANG"] ?? "").split(separator: ",").enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12 * Double(i + 1)) { [weak self] in self?.model.setLanguage(String(code)) }

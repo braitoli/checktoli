@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "카메라를 테스트하기 위해 실시간 화면을 표시합니다. 저장하거나 전송하지 않습니다.";
 "NSMicrophoneUsageDescription" = "마이크를 테스트하기 위해 3초간 녹음합니다. 저장하거나 전송하지 않습니다.";
 "NSFaceIDUsageDescription" = "Touch ID 센서를 테스트합니다.";
+"NSBluetoothAlwaysUsageDescription" = "연결된 Bluetooth 액세서리의 배터리 잔량과 신호 세기를 읽습니다. 저장하거나 전송하지 않습니다.";

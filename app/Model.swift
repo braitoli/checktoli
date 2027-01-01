@@ -2,7 +2,7 @@ import AppKit
 import LocalAuthentication
 import SwiftUI
 
-enum Screen { case start, scanning, main, tools }
+enum Screen { case start, scanning, main, tools, accessories }
 
 /// Mục đang chọn ở thanh bên: "overview", "report", "load" hoặc tên nhóm kiểm.
 final class Model: ObservableObject {
