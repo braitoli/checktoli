@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "Xem hình trực tiếp để kiểm tra camera. Không lưu, không gửi đi.";
 "NSMicrophoneUsageDescription" = "Thu thử 3 giây để kiểm tra micro. Không lưu, không gửi đi.";
 "NSFaceIDUsageDescription" = "Kiểm tra cảm biến vân tay.";
+"NSBluetoothAlwaysUsageDescription" = "Đọc mức pin và cường độ tín hiệu của phụ kiện Bluetooth đang kết nối. Không lưu, không gửi đi.";

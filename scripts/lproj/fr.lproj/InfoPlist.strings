@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "Affiche l'image en direct pour tester la caméra. Rien n'est enregistré ni envoyé.";
 "NSMicrophoneUsageDescription" = "Enregistre 3 secondes pour tester le micro. Rien n'est conservé ni envoyé.";
 "NSFaceIDUsageDescription" = "Teste le capteur Touch ID.";
+"NSBluetoothAlwaysUsageDescription" = "Lit le niveau de batterie et la force du signal des accessoires Bluetooth connectés. Rien n'est enregistré ni envoyé.";

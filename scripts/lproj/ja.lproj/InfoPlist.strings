@@ -1,3 +1,4 @@
 "NSCameraUsageDescription" = "カメラをテストするためにライブ映像を表示します。保存も送信もしません。";
 "NSMicrophoneUsageDescription" = "マイクをテストするために3秒間録音します。保存も送信もしません。";
 "NSFaceIDUsageDescription" = "Touch IDセンサーをテストします。";
+"NSBluetoothAlwaysUsageDescription" = "接続中のBluetoothアクセサリのバッテリー残量と信号強度を読み取ります。保存も送信もしません。";

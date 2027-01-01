@@ -63,6 +63,7 @@ struct RootView: View {
             case .scanning: ScanningView()
             case .main: MainView()
             case .tools: ToolsView()
+            case .accessories: AccessoriesView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -129,7 +130,10 @@ struct StartView: View {
                 }
                 Button(L("Start checking")) { model.start() }.buttonStyle(BigButton()).keyboardShortcut(.defaultAction)
                     .disabled(model.detected == nil)
-                Button { model.screen = .tools } label: { Label(L("Install tool packs (needs network)"), systemImage: "square.and.arrow.down.on.square") }
+                HStack(spacing: 12) {
+                    Button { model.screen = .accessories } label: { Label(L("Check accessories"), systemImage: "headphones") }
+                    Button { model.screen = .tools } label: { Label(L("Install tool packs (needs network)"), systemImage: "square.and.arrow.down.on.square") }
+                }
             }
             .frame(maxWidth: 560)
             .overlay(LanguagePicker().frame(width: 190), alignment: .topTrailing)
@@ -184,6 +188,7 @@ struct MainView: View {
                     Label(L("PDF report"), systemImage: "doc.richtext").tag("report")
                 }
                 Section(header: Text(L("Setup"))) {
+                    Button { model.screen = .accessories } label: { Label(L("Check accessories"), systemImage: "headphones") }.buttonStyle(.plain)
                     Button { model.screen = .tools } label: { Label(L("Tool packs"), systemImage: "square.and.arrow.down.on.square") }.buttonStyle(.plain)
                     LanguagePicker()
                 }

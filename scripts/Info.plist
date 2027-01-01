@@ -15,4 +15,5 @@
   <key>NSCameraUsageDescription</key><string>Shows the live picture to test the camera. Nothing is saved or sent.</string>
   <key>NSMicrophoneUsageDescription</key><string>Records 3 seconds to test the microphone. Nothing is saved or sent.</string>
   <key>NSFaceIDUsageDescription</key><string>Tests the Touch ID sensor.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Reads battery level and signal strength of connected Bluetooth accessories. Nothing is saved or sent.</string>
 </dict></plist>

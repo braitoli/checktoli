@@ -13,6 +13,14 @@ struct Uuid([u8; 16]);
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFStringCreateWithCString(a: CFRef, s: *const c_char, enc: u32) -> CFRef;
+    fn CFStringGetTypeID() -> usize;
+    fn CFStringGetCString(s: CFRef, buf: *mut c_char, max: isize, enc: u32) -> u8;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(n: CFRef, typ: i32, out: *mut c_void) -> u8;
+    fn CFDataGetTypeID() -> usize;
+    fn CFDataGetLength(d: CFRef) -> isize;
+    fn CFDataGetBytePtr(d: CFRef) -> *const u8;
+    fn CFGetTypeID(cf: CFRef) -> usize;
     fn CFRelease(r: CFRef);
     fn CFUUIDGetUUIDBytes(u: CFRef) -> Uuid;
     #[allow(clippy::too_many_arguments)]
@@ -26,8 +34,12 @@ extern "C" {
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
     fn IOServiceMatching(name: *const c_char) -> CFRef;
+    fn IOBSDNameMatching(port: u32, opts: u32, bsd_name: *const c_char) -> CFRef;
     fn IOServiceGetMatchingService(port: u32, matching: CFRef) -> IoObject;
     fn IORegistryCreateIterator(port: u32, plane: *const c_char, opts: u32, it: *mut IoObject) -> i32;
+    fn IORegistryEntryCreateIterator(entry: IoObject, plane: *const c_char, opts: u32, it: *mut IoObject) -> i32;
+    fn IORegistryEntryGetParentEntry(entry: IoObject, plane: *const c_char, parent: *mut IoObject) -> i32;
+    fn IOObjectConformsTo(o: IoObject, class_name: *const c_char) -> u32;
     fn IOIteratorNext(it: IoObject) -> IoObject;
     fn IOObjectRelease(o: IoObject) -> i32;
     fn IORegistryEntryCreateCFProperty(e: IoObject, key: CFRef, alloc: CFRef, opts: u32) -> CFRef;
@@ -109,17 +121,132 @@ unsafe fn uuid(b: [u8; 16]) -> CFRef {
     )
 }
 
-pub fn nvme_smart() -> Option<Smart> {
+unsafe fn cf_prop(entry: IoObject, name: &str) -> CFRef {
+    let key = cfstr(name);
+    let v = IORegistryEntryCreateCFProperty(entry, key, null(), 0);
+    CFRelease(key);
+    v
+}
+
+unsafe fn prop_string(entry: IoObject, name: &str) -> Option<String> {
+    let v = cf_prop(entry, name);
+    if v.is_null() {
+        return None;
+    }
+    let out = if CFGetTypeID(v) == CFStringGetTypeID() {
+        let mut buf = [0u8; 512];
+        if CFStringGetCString(v, buf.as_mut_ptr() as *mut c_char, buf.len() as isize, 0x0800_0100) != 0 {
+            std::ffi::CStr::from_ptr(buf.as_ptr() as *const c_char).to_str().ok().map(String::from)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    CFRelease(v);
+    out
+}
+
+unsafe fn prop_i64(entry: IoObject, name: &str) -> Option<i64> {
+    let v = cf_prop(entry, name);
+    if v.is_null() {
+        return None;
+    }
+    let mut n: i64 = 0;
+    // kCFNumberSInt64Type = 4
+    let ok = CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue(v, 4, &mut n as *mut _ as *mut c_void) != 0;
+    CFRelease(v);
+    ok.then_some(n)
+}
+
+unsafe fn prop_bool(entry: IoObject, name: &str) -> bool {
+    let v = cf_prop(entry, name);
+    let yes = v == kCFBooleanTrue;
+    if !v.is_null() {
+        CFRelease(v);
+    }
+    yes
+}
+
+unsafe fn prop_u16_le(entry: IoObject, name: &str) -> Option<u16> {
+    let v = cf_prop(entry, name);
+    if v.is_null() {
+        return None;
+    }
+    let out = if CFGetTypeID(v) == CFDataGetTypeID() && CFDataGetLength(v) >= 2 {
+        let p = CFDataGetBytePtr(v);
+        (!p.is_null()).then(|| u16::from_le_bytes([*p, *p.add(1)]))
+    } else if CFGetTypeID(v) == CFNumberGetTypeID() {
+        let mut n: i64 = 0;
+        (CFNumberGetValue(v, 4, &mut n as *mut _ as *mut c_void) != 0 && (0..=0xFFFF).contains(&n)).then_some(n as u16)
+    } else {
+        None
+    };
+    CFRelease(v);
+    out
+}
+
+unsafe fn read_smart_from_service(svc: IoObject) -> Option<Smart> {
     const USER_CLIENT: [u8; 16] = [0xAA, 0x0F, 0xA6, 0xF9, 0xC2, 0xD6, 0x45, 0x7F, 0xB1, 0x0B, 0x59, 0xA1, 0x32, 0x53, 0x29, 0x2F];
     const INTERFACE: [u8; 16] = [0xCC, 0xD1, 0xDB, 0x19, 0xFD, 0x9A, 0x4D, 0xAF, 0xBF, 0x95, 0x12, 0x45, 0x4B, 0x23, 0x0A, 0xB6];
     const CFPLUGIN: [u8; 16] = [0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4, 0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F];
+    let mut found = None;
+    let mut plug: *mut *mut PlugIn = null_mut();
+    let mut score = 0;
+    if IOCreatePlugInInterfaceForService(svc, uuid(USER_CLIENT), uuid(CFPLUGIN), &mut plug, &mut score) == 0 && !plug.is_null() {
+        let mut iface: *mut *mut NvmeIface = null_mut();
+        ((**plug).query)(plug as _, CFUUIDGetUUIDBytes(uuid(INTERFACE)), &mut iface as *mut _ as _);
+        if !iface.is_null() {
+            // Extra page padding in case the driver writes a full page.
+            let mut buf = vec![0u8; 16384];
+            if ((**iface).smart_read_data)(iface as _, buf.as_mut_ptr()) == 0 {
+                found = Some(parse_smart(buf[..512].try_into().unwrap()));
+            }
+            ((**iface).release)(iface as _);
+        }
+        // Release alone leaves the user client open until process exit.
+        IODestroyPlugInInterface(plug);
+    }
+    found
+}
+
+/// Finds the whole-disk BSD name (e.g. "disk0", "disk4") under an NVMe storage service.
+unsafe fn whole_bsd_name_of(svc: IoObject) -> Option<String> {
+    let mut it = 0;
+    if IORegistryEntryCreateIterator(svc, c"IOService".as_ptr(), 1, &mut it) != 0 {
+        return None;
+    }
+    let mut found = None;
+    loop {
+        let child = IOIteratorNext(it);
+        if child == 0 {
+            break;
+        }
+        if found.is_none() && prop_bool(child, "Whole") {
+            if let Some(name) = prop_string(child, "BSD Name") {
+                found = Some(name);
+            }
+        }
+        IOObjectRelease(child);
+    }
+    IOObjectRelease(it);
+    found
+}
+
+pub fn nvme_smart() -> Option<Smart> {
+    nvme_smart_all().into_iter().next().map(|(_, s)| s)
+}
+
+/// Reads native NVMe SMART data for every NVMe SMART-capable service (internal + Thunderbolt/USB4 PCIe-tunneled enclosures).
+/// Never uses USB-SAT kexts; standard USB bridges are not NVMe SMART capable on macOS and simply won't appear here.
+pub fn nvme_smart_all() -> Vec<(String, Smart)> {
+    let mut out = Vec::new();
     unsafe {
         let mut it = 0;
         if IORegistryCreateIterator(0, c"IOService".as_ptr(), 1, &mut it) != 0 {
-            return None;
+            return out;
         }
         let key = cfstr("NVMe SMART Capable");
-        let mut found = None;
         loop {
             let svc = IOIteratorNext(it);
             if svc == 0 {
@@ -130,32 +257,97 @@ pub fn nvme_smart() -> Option<Smart> {
             if !v.is_null() {
                 CFRelease(v);
             }
-            if capable && found.is_none() {
-                let mut plug: *mut *mut PlugIn = null_mut();
-                let mut score = 0;
-                if IOCreatePlugInInterfaceForService(svc, uuid(USER_CLIENT), uuid(CFPLUGIN), &mut plug, &mut score) == 0
-                    && !plug.is_null()
-                {
-                    let mut iface: *mut *mut NvmeIface = null_mut();
-                    ((**plug).query)(plug as _, CFUUIDGetUUIDBytes(uuid(INTERFACE)), &mut iface as *mut _ as _);
-                    if !iface.is_null() {
-                        // đệm dư một trang để phòng driver ghi theo trang
-                        let mut buf = vec![0u8; 16384];
-                        if ((**iface).smart_read_data)(iface as _, buf.as_mut_ptr()) == 0 {
-                            found = Some(parse_smart(buf[..512].try_into().unwrap()));
-                        }
-                        ((**iface).release)(iface as _);
-                    }
-                    // Chỉ `Release` thì plug-in chưa dừng, user client vẫn mở đến khi app thoát.
-                    IODestroyPlugInInterface(plug);
+            if capable {
+                if let Some(smart) = read_smart_from_service(svc) {
+                    let bsd = whole_bsd_name_of(svc).unwrap_or_default();
+                    out.push((bsd, smart));
                 }
             }
             IOObjectRelease(svc);
         }
         CFRelease(key);
         IOObjectRelease(it);
-        found
     }
+    out
+}
+
+/// Bus/controller metadata resolved directly from the IORegistry parent chain of a BSD disk (e.g. "disk4").
+#[derive(Debug, Clone, Default)]
+pub struct DiskBusInfo {
+    pub usb_speed_code: Option<i64>,
+    pub usb_vendor_id: Option<u16>,
+    pub usb_product_id: Option<u16>,
+    pub usb_vendor_name: Option<String>,
+    pub usb_product_name: Option<String>,
+    pub pci_vendor_id: Option<u16>,
+    pub pci_device_id: Option<u16>,
+    pub pci_link_speed: Option<i64>,
+    pub pci_link_width: Option<i64>,
+    pub is_thunderbolt: bool,
+    pub is_usb: bool,
+    pub is_nvme: bool,
+}
+
+/// Walks up the IORegistry IOService parent chain from `BSD Name` to discover USB or PCIe/Thunderbolt link details.
+pub fn disk_bus_info(bsd_name: &str) -> DiskBusInfo {
+    let mut info = DiskBusInfo::default();
+    let Ok(c_name) = CString::new(bsd_name) else { return info };
+    unsafe {
+        let matching = IOBSDNameMatching(0, 0, c_name.as_ptr());
+        if matching.is_null() {
+            return info;
+        }
+        let mut cur = IOServiceGetMatchingService(0, matching);
+        let mut depth = 0;
+        while cur != 0 && depth < 32 {
+            if IOObjectConformsTo(cur, c"IOUSBHostDevice".as_ptr()) != 0 {
+                info.is_usb = true;
+                if info.usb_vendor_id.is_none() {
+                    info.usb_vendor_id = prop_u16_le(cur, "idVendor");
+                }
+                if info.usb_product_id.is_none() {
+                    info.usb_product_id = prop_u16_le(cur, "idProduct");
+                }
+                if info.usb_speed_code.is_none() {
+                    info.usb_speed_code = prop_i64(cur, "UsbDeviceSpeed").or_else(|| prop_i64(cur, "Device Speed"));
+                }
+                if info.usb_vendor_name.is_none() {
+                    info.usb_vendor_name = prop_string(cur, "USB Vendor Name").or_else(|| prop_string(cur, "kUSBVendorString"));
+                }
+                if info.usb_product_name.is_none() {
+                    info.usb_product_name = prop_string(cur, "USB Product Name").or_else(|| prop_string(cur, "kUSBProductString"));
+                }
+            }
+            if IOObjectConformsTo(cur, c"IONVMeController".as_ptr()) != 0 || prop_bool(cur, "NVMe SMART Capable") {
+                info.is_nvme = true;
+            }
+            if IOObjectConformsTo(cur, c"IOPCIDevice".as_ptr()) != 0 && info.pci_vendor_id.is_none() {
+                info.pci_vendor_id = prop_u16_le(cur, "vendor-id");
+                info.pci_device_id = prop_u16_le(cur, "device-id");
+                info.pci_link_speed = prop_i64(cur, "link-speed");
+                info.pci_link_width = prop_i64(cur, "link-width");
+                if prop_bool(cur, "Thunderbolt") || prop_string(cur, "IOName").is_some_and(|s| s.to_lowercase().contains("thunderbolt")) {
+                    info.is_thunderbolt = true;
+                }
+            }
+            if IOObjectConformsTo(cur, c"IOThunderboltPort".as_ptr()) != 0
+                || IOObjectConformsTo(cur, c"IOThunderboltSwitch".as_ptr()) != 0
+                || IOObjectConformsTo(cur, c"AppleThunderboltHAL".as_ptr()) != 0
+                || IOObjectConformsTo(cur, c"IOThunderboltController".as_ptr()) != 0
+            {
+                info.is_thunderbolt = true;
+            }
+            let mut parent = 0;
+            let kr = IORegistryEntryGetParentEntry(cur, c"IOService".as_ptr(), &mut parent);
+            IOObjectRelease(cur);
+            if kr != 0 {
+                break;
+            }
+            cur = parent;
+            depth += 1;
+        }
+    }
+    info
 }
 
 #[repr(C)]
@@ -275,12 +467,25 @@ mod tests {
         assert_eq!(size_of::<SmcData>(), 80);
     }
 
-    /// Đọc xong phải trả user client, nếu không smartctl và công cụ khác bị kIOReturnNoResources.
+    /// Reading SMART must release the user client, otherwise smartctl hits kIOReturnNoResources.
     #[test]
     fn smart_read_releases_user_client() {
         let read = (0..5).filter(|_| nvme_smart().is_some()).count();
+        let all = nvme_smart_all();
+        if read > 0 {
+            assert!(!all.is_empty());
+            assert!(all.iter().any(|(bsd, _)| bsd.starts_with("disk")), "expected BSD disk name in {all:?}");
+        }
         let out = std::process::Command::new("/usr/sbin/ioreg").args(["-c", "AppleNVMeSMARTUserClient", "-r", "-l", "-w0"]).output().unwrap();
         let mine = format!("pid {},", std::process::id());
-        assert!(!String::from_utf8_lossy(&out.stdout).contains(&mine), "còn giữ user client (đọc được SMART: {read})");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(&mine), "still holding user client (read: {read})");
+    }
+
+    #[test]
+    fn disk_bus_info_handles_nonexistent_safely() {
+        let info = disk_bus_info("disk99999");
+        assert!(!info.is_usb);
+        assert!(!info.is_thunderbolt);
+        assert!(info.usb_vendor_id.is_none());
     }
 }

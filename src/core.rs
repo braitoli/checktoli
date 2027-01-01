@@ -4,7 +4,7 @@ use crate::i18n::{self, t};
 use crate::model::{item, summary, Status, Status::*};
 use crate::session::Session;
 use crate::admin::{self, Secret};
-use crate::{fixtures, k, models, ready, setup, stress, sys, tools, tr};
+use crate::{accessories, fixtures, k, models, ready, setup, stress, sys, tools, tr};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -26,6 +26,7 @@ pub struct App {
     checked: Mutex<(String, Vec<tools::Check>, &'static str)>,
     /// A verified password waiting for the next install run, and the number of wrong ones.
     admin: Mutex<(Option<Arc<Secret>>, u32)>,
+    accessories: Arc<accessories::AccessoryState>,
 }
 
 impl App {
@@ -35,7 +36,7 @@ impl App {
         if let Some(code) = std::env::var("CHECKTOLI_LANG").ok().or_else(|| saved?["language"].as_str().map(String::from)) {
             i18n::set_lang(&code);
         }
-        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default(), admin: Mutex::default() })
+        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default(), admin: Mutex::default(), accessories: Arc::default() })
     }
 
     fn state(&self) -> Value {
@@ -355,6 +356,7 @@ impl App {
             "quit" => {
                 self.job.cancel.store(true, Relaxed);
                 self.installer.cancel.store(true, Relaxed);
+                self.accessories.cancel_and_wait();
                 // Chờ bộ cài dừng và dọn file tạm trước khi thoát.
                 for _ in 0..50 {
                     if !self.installer.busy.load(Relaxed) {
@@ -366,7 +368,7 @@ impl App {
                 cleanup_after_exit();
                 json!({})
             }
-            _ => json!({ "error": t("unknown request") }),
+            _ => self.accessories.route(path, body).unwrap_or_else(|| json!({ "error": t("unknown request") })),
         }
     }
 
