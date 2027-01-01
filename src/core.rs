@@ -600,32 +600,39 @@ impl App {
 
     /// One-time macOS authorization prompt (read-only hardware/MDM/firmware inspection).
     fn admin_check(&self) {
-        let script = "do shell script \"/usr/bin/profiles show -type enrollment 2>&1; echo ----; /bin/ls /Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports/Retired 2>/dev/null; /usr/sbin/firmwarepasswd -check 2>/dev/null; true\" with administrator privileges";
-        let out = sys::run("/usr/bin/osascript", &["-e", script], 240);
+        let script = format!("do shell script \"{}\" with administrator privileges", ADMIN_CHECK_SHELL_CMD);
+        let out = sys::run("/usr/bin/osascript", &["-e", &script], 240);
         let Some(out) = out.filter(|o| o.ok) else { return };
-        let text = out.stdout.replace('\r', "\n");
-        let (enroll, logs) = text.split_once("----").unwrap_or((&text, ""));
-        let dep = dep_status(enroll);
-        let first: String = enroll.lines().map(str::trim).filter(|l| !l.is_empty()).take(3).collect::<Vec<_>>().join(" ");
-        let panics: Vec<&str> = logs.lines().filter(|l| crate::collect::is_panic(l.trim())).collect();
-        let firmware = logs.lines().find_map(|l| l.trim().strip_prefix("Password Enabled:")).map(str::trim).map(String::from);
-        self.update(|s| {
-            if let (Some(f), false) = (&firmware, s.caps.apple_silicon) {
-                let st = if f == "Yes" { Fail } else { Pass };
-                s.put(item(format!("2. {}", t("Locks")), "firmware", t("Firmware password (Intel)"), st, f.clone(), t("If it is on, the seller must remove it before you pay.")));
-            }
-            s.mark("dep_server", dep, &first.chars().take(160).collect::<String>());
-            crate::session::preliminary_mdm(&mut s.items);
-            if !panics.is_empty() {
-                s.put(item(format!("6. {}", t("Error history")), "panics", t("Kernel panic / GPU restart"), if panics.len() >= 3 { Fail } else { Warn },
-                    tr!("{0} files: {1}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), t("Read with administrator rights.")));
-            }
-        });
+        self.update(|s| apply_admin_check_output(s, &out.stdout));
+    }
+}
+
+/// Read-only hardware/MDM/firmware inspection command shared by GUI (`osascript`) and CLI (`sudo -A`).
+pub const ADMIN_CHECK_SHELL_CMD: &str =
+    "/usr/bin/profiles show -type enrollment 2>&1; echo ----; /bin/ls /Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports/Retired 2>/dev/null; /usr/sbin/firmwarepasswd -check 2>/dev/null; true";
+
+/// Parses the output of `ADMIN_CHECK_SHELL_CMD` and updates the inspection session in place.
+pub fn apply_admin_check_output(s: &mut Session, raw_stdout: &str) {
+    let text = raw_stdout.replace('\r', "\n");
+    let (enroll, logs) = text.split_once("----").unwrap_or((&text, ""));
+    let dep = dep_status(enroll);
+    let first: String = enroll.lines().map(str::trim).filter(|l| !l.is_empty()).take(3).collect::<Vec<_>>().join(" ");
+    let panics: Vec<&str> = logs.lines().filter(|l| crate::collect::is_panic(l.trim())).collect();
+    let firmware = logs.lines().find_map(|l| l.trim().strip_prefix("Password Enabled:")).map(str::trim).map(String::from);
+    if let (Some(f), false) = (&firmware, s.caps.apple_silicon) {
+        let st = if f == "Yes" { Fail } else { Pass };
+        s.put(item(format!("2. {}", t("Locks")), "firmware", t("Firmware password (Intel)"), st, f.clone(), t("If it is on, the seller must remove it before you pay.")));
+    }
+    s.mark("dep_server", dep, &first.chars().take(160).collect::<String>());
+    crate::session::preliminary_mdm(&mut s.items);
+    if !panics.is_empty() {
+        s.put(item(format!("6. {}", t("Error history")), "panics", t("Kernel panic / GPU restart"), if panics.len() >= 3 { Fail } else { Warn },
+            tr!("{0} files: {1}", panics.len(), panics.iter().take(5).copied().collect::<Vec<_>>().join(", ")), t("Read with administrator rights.")));
     }
 }
 
 /// Parses `profiles show -type enrollment`; unrecognized output remains `NotChecked`.
-fn dep_status(out: &str) -> Status {
+pub fn dep_status(out: &str) -> Status {
     if ["OrganizationName", "ConfigurationURL", "ConfigurationWebURL"].iter().any(|k| out.contains(k)) {
         Fail
     } else if out.contains("not DEP enabled") || (out.contains("Device Enrollment configuration:") && out.contains("(null)")) {

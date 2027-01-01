@@ -104,13 +104,33 @@ The step-by-step procedure (stress test, Apple Diagnostics, erasing, reading the
 **Run the check before the seller erases the Mac**: erasing removes the error logs.
 Sample report (simulated data): [PDF](samples/sample-report.pdf) · [HTML](samples/sample-report.html) · [Markdown](samples/sample-report.md).
 
-## Command line
+## Command line (headless / SSH mode)
 
-The command-line tool is built from source:
+`Checktoli.app` bundles a universal UI-less CLI binary at `Checktoli.app/Contents/MacOS/checktoli-cli` that shares **100% of the Rust core** with the SwiftUI app — no GUI session is required.
+
+```sh
+# Invoke directly from the app bundle (or symlink into ~/.local/bin)
+CLI="/Applications/Checktoli.app/Contents/MacOS/checktoli-cli"
+ln -sf "$CLI" ~/.local/bin/checktoli-cli
+
+checktoli-cli scan --json
+checktoli-cli status --pack marketing-ai --json
+checktoli-cli install --pack marketing-ai --tool uv --non-interactive
+checktoli-cli check --all --fix
+checktoli-cli configure --dock --path
+checktoli-cli rollback --all
+checktoli-cli uninstall --tool uv --yes
+```
+
+Steps that strictly require a macOS GUI session or human TCC approval (Mac App Store installs, Privacy & Security toggles, interactive OAuth/desktop sign-ins, physical hardware checks) are reported explicitly as `LIMITATION (GUI required)` with exact manual instructions and skipped cleanly without failing the SSH run.
+
+See [docs/cli-usage.md](docs/cli-usage.md) for full subcommands, `--json` output schema, secure SSH sudo password options (`--sudo-stdin`, `--sudo-pass-fd`, `CHECKTOLI_ADMIN_PASS_FILE`), exit codes, and GUI limitations.
+
+You can also run directly from source:
 
 ```sh
 cargo run --release -- --help
-cargo run --release -- --fixture intel --lang de --out /tmp/report   # simulated data; drop --fixture to read this Mac
+cargo run --release -- scan --fixture intel --lang de --out /tmp/report
 ```
 
 ## Status and limits
