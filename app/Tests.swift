@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 import AppKit
 import LocalAuthentication
@@ -243,9 +244,16 @@ struct ScreenTest: View {
 
 // MARK: Loa và micro
 
-private final class Tone {
+final class Tone {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+
+    func setOutputDevice(_ deviceID: AudioDeviceID?) {
+        engine.stop()
+        guard let deviceID = deviceID, let unit = engine.outputNode.audioUnit else { return }
+        var id = deviceID
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+    }
 
     func play(pan: Float, from: Double, to: Double, seconds: Double) {
         let rate = 44100.0
@@ -329,22 +337,38 @@ struct SpeakerTest: View {
     }
 }
 
-/// Ghi âm chỉ nằm trong bộ nhớ, không ghi ra ổ.
-private final class Recorder: ObservableObject {
+/// In-memory microphone loopback recorder; nothing is written to disk.
+final class Recorder: ObservableObject {
     @Published var level: Float = 0
     @Published var state = K("Opening the microphone…")
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
     private var buffers: [AVAudioPCMBuffer] = []
     private var recording = false
+    private var inputDeviceID: AudioDeviceID?
+    private var outputDeviceID: AudioDeviceID?
 
-    func start() {
+    func start(inputDevice: AudioDeviceID? = nil, outputDevice: AudioDeviceID? = nil) {
+        stop()
+        inputDeviceID = inputDevice
+        outputDeviceID = outputDevice
+        state = K("Opening the microphone…")
         AVCaptureDevice.requestAccess(for: .audio) { ok in
             DispatchQueue.main.async { ok ? self.open() : (self.state = K("Microphone access not granted.")) }
         }
     }
     private func open() {
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        if let outID = outputDeviceID, let outUnit = engine.outputNode.audioUnit {
+            var id = outID
+            AudioUnitSetProperty(outUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
         let input = engine.inputNode
+        if let inID = inputDeviceID, let inUnit = input.audioUnit {
+            var id = inID
+            AudioUnitSetProperty(inUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { state = K("Could not open the microphone."); return }
         engine.attach(player)
@@ -374,8 +398,11 @@ private final class Recorder: ObservableObject {
         }
     }
     func stop() {
+        recording = false
+        level = 0
         guard engine.isRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
+        player.stop()
         engine.stop()
     }
 }

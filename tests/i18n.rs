@@ -196,7 +196,7 @@ fn reports_contain_no_unmarked_prose() {
 fn every_language_has_the_permission_prompts() {
     let plist = std::fs::read_to_string("scripts/Info.plist").unwrap();
     let keys: Vec<&str> = plist.split("<key>").filter_map(|p| p.split("</key>").next()).filter(|k| k.ends_with("UsageDescription")).collect();
-    assert_eq!(keys.len(), 3);
+    assert_eq!(keys.len(), 4);
     for lang in checktoli::i18n::LANGUAGES {
         let lang = lang.0;
         let text = std::fs::read_to_string(format!("scripts/lproj/{lang}.lproj/InfoPlist.strings")).unwrap();
