@@ -30,7 +30,6 @@ struct Report: Decodable {
 struct Detected: Decodable {
     let family, generation, model, chip, ram, serial, os: String
     let diskGb: Int?
-    /// Thông tin tin rao đã nhập lần trước cho máy này
     let saved: [String: String]
 }
 
@@ -45,8 +44,10 @@ struct ToolItem: Decodable, Identifiable {
     let left: Int
     let phase, message, note: String?
 
-    /// Installed and, if it has a command, callable from Terminal.
-    var complete: Bool { state == "installed" && onPath }
+    /// Installed, callable from Terminal if it has a command, and not in a failed run state.
+    var complete: Bool { state == "installed" && onPath && phase != "failed" }
+    /// Eligible for single-tool or batch Retry.
+    var retryable: Bool { !appStore && (phase == "failed" || phase == "cancelled" || state == "broken" || (state == "installed" && !onPath)) }
 }
 
 struct ToolState: Decodable {
@@ -55,18 +56,30 @@ struct ToolState: Decodable {
     let tools: [ToolItem]
     let appStore: String
     let busy: Bool
+    let cancelling: Bool?
     let needAdmin: NeedAdmin?
 }
 
-/// The run cannot start without an administrator password (or skipping what needs it).
+/// Prompt metadata when an install or uninstall requires administrator privileges.
 struct NeedAdmin: Decodable {
+    let mode: String
     let tools: String
     let isAdmin: Bool
+    let canSkip: Bool
 }
 
 struct AdminReply: Decodable {
     let ok: Bool
     let wrong: Int
+    let locked: Bool
+}
+
+struct UninstallInfo: Decodable, Identifiable {
+    let id, name, detail: String
+    let alreadyMissing, running, needsAdmin: Bool
+    let dependents: [String]
+    let extraWarning: String?
+    let externalError: String?
 }
 
 struct ReadyAction: Decodable, Identifiable {
@@ -90,6 +103,7 @@ struct ReadyReport: Decodable {
 struct SetupState: Decodable {
     let laptop, tapOn: Bool
     let add: String
+    let dockBackup, trackpadBackup, managedPath, busy: Bool
     let log: [String]
 }
 
@@ -125,9 +139,9 @@ struct Progress: Decodable {
     let busy: Bool
 }
 
-/// Gọi lõi Rust. Mọi lệnh đọc máy đều chạy ngoài luồng giao diện.
+/// Bridge to the Rust core; all machine checks run off the main UI thread.
 enum Core {
-    /// Chế độ dữ liệu giả lập (chỉ để kiểm thử và chụp màn hình).
+    /// Simulated data mode (testing and screenshots only).
     static let fixture = ProcessInfo.processInfo.environment["KT_FIXTURE"] ?? ""
 
     static func raw(_ path: String, _ body: [String: Any] = [:]) -> Data {

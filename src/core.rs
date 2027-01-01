@@ -1,42 +1,104 @@
-//! Lõi kiểm tra cho giao diện native: mỗi yêu cầu là (đường dẫn, JSON) → JSON.
+//! Core dispatcher for the native UI: every request is `(path, JSON) -> JSON`.
+use crate::admin::{self, Secret, SessionAdmin, ADMIN_TTL};
 use crate::collect::Expect;
 use crate::i18n::{self, t};
 use crate::model::{item, summary, Status, Status::*};
 use crate::session::Session;
-use crate::admin::{self, Secret};
-use crate::{accessories, fixtures, k, models, ready, setup, stress, sys, tools, tr};
+use crate::{accessories, fixtures, k, models, ready, setup, shellpath, stress, sys, tools, tr};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const BUNDLE_ID: &str = "com.braitoli.checktoli";
 /// Kept beside the reports: macOS preferences are wiped when the app quits.
 const SETTINGS: &str = "settings.json";
+
+static SIGNAL_PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_termination_signal(sig: libc::c_int) {
+    let fd = SIGNAL_PIPE_WRITE.load(Relaxed);
+    if fd >= 0 {
+        let byte = [sig as u8];
+        let _ = unsafe { libc::write(fd, byte.as_ptr() as *const _, 1) };
+    }
+}
+
+fn install_signal_cleanup_once() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let mut fds = [0i32; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return;
+        }
+        unsafe {
+            libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK);
+        }
+        SIGNAL_PIPE_WRITE.store(fds[1], Relaxed);
+        let read_fd = fds[0];
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1];
+            if unsafe { libc::read(read_fd, buf.as_mut_ptr() as *mut _, 1) } == 1 {
+                tools::emergency_cleanup();
+                let sig = buf[0] as libc::c_int;
+                unsafe {
+                    libc::signal(sig, libc::SIG_DFL);
+                    libc::raise(sig);
+                }
+            }
+        });
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            unsafe {
+                libc::signal(sig, on_termination_signal as *const () as libc::sighandler_t);
+            }
+        }
+    });
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
+    }
+}
 
 pub struct App {
     dir: PathBuf,
     session: Mutex<Option<Session>>,
     job: Arc<stress::Job>,
     busy: AtomicBool,
-    /// Bước đang quét, để giao diện hiện tiến trình
+    /// Current hardware scan step shown in the progress view.
     step: Mutex<String>,
     installer: tools::Installer,
-    /// Kết quả kiểm gói gần nhất; kiểm lại tốn vài giây nên không làm mỗi lần hỏi tiến độ
+    /// Cached pack check results so progress polling does not re-run `codesign` every second.
     checked: Mutex<(String, Vec<tools::Check>, &'static str)>,
-    /// A verified password waiting for the next install run, and the number of wrong ones.
-    admin: Mutex<(Option<Arc<Secret>>, u32)>,
+    /// Verified administrator password with in-memory TTL and attempt capping.
+    admin: Mutex<SessionAdmin>,
     accessories: Arc<accessories::AccessoryState>,
 }
 
 impl App {
     pub fn new(dir: PathBuf) -> Arc<App> {
+        install_signal_cleanup_once();
+        tools::sweep_stale_artifacts();
         // English unless chosen before; the environment variable is for automated runs.
         let saved = std::fs::read(dir.join(SETTINGS)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         if let Some(code) = std::env::var("CHECKTOLI_LANG").ok().or_else(|| saved?["language"].as_str().map(String::from)) {
             i18n::set_lang(&code);
         }
-        Arc::new(App { dir, session: Mutex::new(None), job: Arc::default(), busy: AtomicBool::new(false), step: Mutex::default(), installer: tools::Installer { log: Some(tools::log_path()), ..Default::default() }, checked: Mutex::default(), admin: Mutex::default(), accessories: Arc::default() })
+        Arc::new(App {
+            dir,
+            session: Mutex::new(None),
+            job: Arc::default(),
+            busy: AtomicBool::new(false),
+            step: Mutex::default(),
+            installer: tools::Installer::with_log(tools::log_path()),
+            checked: Mutex::default(),
+            admin: Mutex::default(),
+            accessories: Arc::default(),
+        })
     }
 
     fn state(&self) -> Value {
@@ -85,7 +147,7 @@ impl App {
         step("");
     }
 
-    /// Nhận dạng nhanh cho màn hình mở đầu.
+    /// Fast hardware identification for the opening screen.
     fn detect(&self, fixture: &str) -> Value {
         let raw = fixtures::raw(fixture);
         let hw = match &raw {
@@ -115,13 +177,17 @@ impl App {
             "diskGb": bytes.map(crate::collect::nominal_gb) })
     }
 
-    /// Danh sách gói và trạng thái từng công cụ. `fresh` = kiểm lại trên máy.
+    /// Pack list and per-tool status. `fresh` re-checks the Mac unless an operation is currently running.
     fn tool_state(&self, pack_id: &str, fresh: bool) -> Value {
+        self.refresh_tools(pack_id, fresh && !self.installer.busy.load(Relaxed))
+    }
+
+    fn refresh_tools(&self, pack_id: &str, force_check: bool) -> Value {
         let packs = tools::packs();
         let Some(pack) = packs.iter().find(|p| p.id == pack_id).or_else(|| packs.first()) else {
-            return json!({ "packs": [], "pack": "", "tools": [], "appStore": "unknown", "busy": false });
+            return json!({ "packs": [], "pack": "", "tools": [], "appStore": "unknown", "busy": false, "cancelling": false });
         };
-        if fresh || self.checked.lock().unwrap().0 != pack.id {
+        if force_check || self.checked.lock().unwrap().0 != pack.id {
             let mut checks = tools::check_all(&pack.tools);
             let file = self.confirmations();
             std::thread::scope(|s| {
@@ -134,6 +200,7 @@ impl App {
         }
         let checked = self.checked.lock().unwrap();
         let steps = self.installer.steps.lock().unwrap();
+        let busy = self.installer.busy.load(Relaxed);
         json!({
             "packs": packs.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
             "pack": pack.id,
@@ -141,13 +208,24 @@ impl App {
                 "detail": c.detail, "onPath": c.on_path, "left": c.left, "note": t.note.as_deref().map(i18n::t), "appStore": matches!(t.install, tools::Install::AppStore { .. }),
                 "phase": steps.get(&t.id).map(|s| s.phase), "message": steps.get(&t.id).map(|s| s.message.as_str())})).collect::<Vec<_>>(),
             "appStore": checked.2,
-            "busy": self.installer.busy.load(Relaxed),
+            "busy": busy,
+            "cancelling": busy && self.installer.cancel.load(Relaxed),
         })
     }
 
-    /// `ids` rỗng = cả gói. Công cụ đang lành luôn được bỏ qua.
-    fn start_install(self: &Arc<Self>, pack_id: &str, ids: Vec<String>) {
+    fn reusable_admin(&self) -> Option<Arc<Secret>> {
+        self.admin.lock().unwrap().usable_with(ADMIN_TTL, admin::verify)
+    }
+
+    /// `ids` empty = whole pack. Healthy installed tools are skipped automatically.
+    fn start_install(self: &Arc<Self>, pack_id: &str, ids: Vec<String>, skip_admin: bool) {
         let Some(pack) = tools::packs().into_iter().find(|p| p.id == pack_id) else { return };
+        let secret = if skip_admin {
+            self.admin.lock().unwrap().invalidate();
+            None
+        } else {
+            self.reusable_admin()
+        };
         if self.installer.busy.swap(true, Relaxed) {
             return;
         }
@@ -155,14 +233,12 @@ impl App {
         self.installer.steps.lock().unwrap().clear();
         let app = self.clone();
         std::thread::spawn(move || {
+            let _busy_guard = BusyGuard(&app.installer.busy);
             let os = sys::stdout("/usr/bin/sw_vers", &["-productVersion"], 10).and_then(|v| v.split('.').next()?.trim().parse().ok()).unwrap_or(0);
             let chosen = tools::with_requirements(&pack.tools, &ids);
             let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
-            // Cập nhật từng dòng ngay khi xong, không đợi cả lượt.
-            // Taken, not kept: the password is wiped when this run ends.
-            let secret = app.admin.lock().unwrap().0.take();
             let file = app.confirmations();
-            app.installer.run(&chosen, os, secret, &|t, mut check| {
+            let auth_failed = app.installer.run(&chosen, os, secret, &|t, mut check| {
                 check.left = ready::left(t, &check, &file);
                 let mut checked = app.checked.lock().unwrap();
                 if checked.0 == pack.id {
@@ -171,12 +247,51 @@ impl App {
                     }
                 }
             });
+            if auth_failed {
+                app.admin.lock().unwrap().invalidate();
+            }
             if let Ok(mut c) = awake {
                 let _ = c.kill();
                 let _ = c.wait();
             }
-            app.tool_state(&pack.id, true);
-            app.installer.busy.store(false, Relaxed);
+            app.refresh_tools(&pack.id, true);
+        });
+    }
+
+    fn start_uninstall(self: &Arc<Self>, pack_id: &str, id: String) {
+        let Some(pack) = tools::packs().into_iter().find(|p| p.id == pack_id) else { return };
+        let Some(tool) = pack.tools.iter().find(|t| t.id == id).cloned() else { return };
+        let secret = self.reusable_admin();
+        if self.installer.busy.swap(true, Relaxed) {
+            return;
+        }
+        self.installer.cancel.store(false, Relaxed);
+        self.installer.steps.lock().unwrap().remove(&tool.id);
+        let app = self.clone();
+        std::thread::spawn(move || {
+            let _busy_guard = BusyGuard(&app.installer.busy);
+            let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-ims", "-w", &std::process::id().to_string()]).spawn();
+            let file = app.confirmations();
+            let (removed, auth_failed) = app.installer.run_uninstall(&pack.tools, &tool, secret, &|t, mut check| {
+                check.left = ready::left(t, &check, &file);
+                let mut checked = app.checked.lock().unwrap();
+                if checked.0 == pack.id {
+                    if let Some(i) = pack.tools.iter().position(|x| x.id == t.id) {
+                        checked.1[i] = check;
+                    }
+                }
+            });
+            if removed {
+                ready::clear_confirmed_for_tool(&file, &tool.id);
+            }
+            if auth_failed {
+                app.admin.lock().unwrap().invalidate();
+            }
+            if let Ok(mut c) = awake {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            app.refresh_tools(&pack.id, true);
         });
     }
 
@@ -184,50 +299,100 @@ impl App {
         ready::support_dir().join("confirmed.json")
     }
 
-    /// Set when something still to be installed needs sudo and no password has been verified yet.
-    fn needs_password(&self, pack_id: &str, ids: &[String]) -> Option<Value> {
-        if self.installer.busy.load(Relaxed) || self.admin.lock().unwrap().0.is_some() {
+    /// Prompts when requested install tools need sudo and no valid in-memory password is available.
+    fn needs_password_for_install(&self, pack_id: &str, ids: &[String]) -> Option<Value> {
+        if self.installer.busy.load(Relaxed) || self.reusable_admin().is_some() {
             return None;
         }
         let pack = tools::packs().into_iter().find(|p| p.id == pack_id)?;
         let chosen = tools::with_requirements(&pack.tools, ids);
-        let names: Vec<String> = tools::blocked_without_admin(&chosen).iter().map(|t| t.name.clone()).collect();
-        if names.is_empty() {
+        let blocked = tools::blocked_without_admin(&chosen);
+        if blocked.is_empty() {
             return None;
         }
-        self.admin.lock().unwrap().1 = 0;
-        Some(json!({ "tools": names.join(", "), "isAdmin": admin::is_admin() }))
+        let blocked_ids: Vec<&str> = blocked.iter().map(|t| t.id.as_str()).collect();
+        let can_skip = chosen.iter().any(|t| !blocked_ids.contains(&t.id.as_str()) && tools::check(t).state != tools::State::Installed);
+        let names: Vec<String> = blocked.iter().map(|t| t.name.clone()).collect();
+        self.admin.lock().unwrap().begin_prompt();
+        Some(json!({ "mode": "install", "tools": names.join(", "), "isAdmin": admin::is_admin(), "canSkip": can_skip }))
     }
 
-    /// The default settings and, with `apply`, the result of setting them.
-    fn setup_state(&self, simulated: bool, apply: bool) -> Value {
+    fn needs_password_for_uninstall(&self, pack_id: &str, id: &str) -> Option<Value> {
+        if self.installer.busy.load(Relaxed) || self.reusable_admin().is_some() {
+            return None;
+        }
+        let pack = tools::packs().into_iter().find(|p| p.id == pack_id)?;
+        let tool = pack.tools.iter().find(|t| t.id == id)?;
+        if tools::check(tool).state == tools::State::Missing || !tools::uninstall_needs_admin(tool) {
+            return None;
+        }
+        self.admin.lock().unwrap().begin_prompt();
+        Some(json!({ "mode": "uninstall", "tools": tool.name, "isAdmin": admin::is_admin(), "canSkip": false }))
+    }
+
+    /// Default settings and rollback actions (`""` | `"apply"` | `"restore_dock"` | `"revert_trackpad"` | `"revoke_path"`).
+    fn setup_state(&self, simulated: bool, action: &str) -> Value {
         let laptop = setup::is_laptop();
         let apps = setup::dock_apps(&tools::app_dirs());
         let backups = ready::support_dir().join("Backups");
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         let mut log: Vec<String> = Vec::new();
-        // Simulated data never changes the real Mac.
-        if apply && !simulated {
-            if laptop {
-                log.push(if setup::enable_tap_to_click() { t("Tap to click is on") } else { t("Could not turn on tap to click") });
-            }
-            match setup::apply_dock(&backups, &apps) {
-                Ok(setup::DockChange { removed, added, backup }) => {
-                    if !removed.is_empty() {
-                        log.push(tr!("Removed from the Dock: {0}", removed.join(", ")));
+        if !action.is_empty() && !simulated {
+            if self.installer.busy.swap(true, Relaxed) {
+                log.push(t("Wait for the current operation to finish first."));
+            } else {
+                let _busy_guard = BusyGuard(&self.installer.busy);
+                match action {
+                    "apply" => {
+                        if laptop {
+                            log.push(if setup::enable_tap_to_click(&backups) { t("Tap to click is on") } else { t("Could not turn on tap to click") });
+                        }
+                        match setup::apply_dock(&backups, &apps) {
+                            Ok(setup::DockChange { removed, added, backup }) => {
+                                if !removed.is_empty() {
+                                    log.push(tr!("Removed from the Dock: {0}", removed.join(", ")));
+                                }
+                                if !added.is_empty() {
+                                    log.push(tr!("Added to the Dock: {0}", added.join(", ")));
+                                }
+                                match backup {
+                                    Some(file) => log.push(tr!("The previous Dock is saved in {0}", file.display())),
+                                    None => log.push(t("The Dock is already as wanted")),
+                                }
+                            }
+                            Err(e) => log.push(e),
+                        }
                     }
-                    if !added.is_empty() {
-                        log.push(tr!("Added to the Dock: {0}", added.join(", ")));
-                    }
-                    match backup {
-                        Some(file) => log.push(tr!("The previous Dock is saved in {0}", file.display())),
-                        None => log.push(t("The Dock is already as wanted")),
-                    }
+                    "restore_dock" => match setup::restore_dock(&backups) {
+                        Ok(file) => log.push(tr!("Restored the Dock from {0}", file.display())),
+                        Err(e) => log.push(e),
+                    },
+                    "revert_trackpad" => match setup::revert_tap_to_click(&backups) {
+                        Ok(()) => log.push(t("Reverted the trackpad tap-to-click setting")),
+                        Err(e) => log.push(e),
+                    },
+                    "revoke_path" => match shellpath::revoke_all(&home) {
+                        Ok(files) if files.is_empty() => log.push(t("No Checktoli PATH entries were found")),
+                        Ok(files) => {
+                            let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+                            log.push(tr!("Removed Checktoli PATH entries from {0}", names.join(", ")));
+                        }
+                        Err(e) => log.push(tr!("Could not update shell profile: {0}", e)),
+                    },
+                    _ => {}
                 }
-                Err(e) => log.push(e),
             }
         }
-        json!({ "laptop": laptop, "tapOn": laptop && setup::tap_to_click_on(),
-            "add": apps.iter().map(|a| a.name()).collect::<Vec<_>>().join(", "), "log": log })
+        json!({
+            "laptop": laptop,
+            "tapOn": laptop && setup::tap_to_click_on(),
+            "add": apps.iter().map(|a| a.name()).collect::<Vec<_>>().join(", "),
+            "dockBackup": setup::has_dock_backup(&backups),
+            "trackpadBackup": setup::has_trackpad_backup(&backups),
+            "managedPath": shellpath::has_managed_entries(&home),
+            "busy": self.installer.busy.load(Relaxed),
+            "log": log,
+        })
     }
 
     /// Runs a request and translates the reply into the current language.
@@ -296,43 +461,70 @@ impl App {
             }
             "tools" => self.tool_state(&text("pack"), body["fresh"].as_bool().unwrap_or(false)),
             "install" => {
+                let pack = text("pack");
                 let ids: Vec<String> = body["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-                if text("adminMode") == "skip" {
-                    self.admin.lock().unwrap().0 = None;
-                } else if let Some(ask) = self.needs_password(&text("pack"), &ids) {
-                    let mut state = self.tool_state(&text("pack"), false);
+                let skip = text("adminMode") == "skip";
+                if !skip {
+                    if let Some(ask) = self.needs_password_for_install(&pack, &ids) {
+                        let mut state = self.tool_state(&pack, false);
+                        state["needAdmin"] = ask;
+                        return state;
+                    }
+                }
+                self.start_install(&pack, ids, skip);
+                self.tool_state(&pack, false)
+            }
+            "uninstall_info" => {
+                let Some(pack) = tools::packs().into_iter().find(|p| p.id == text("pack")).or_else(|| tools::packs().into_iter().next()) else {
+                    return json!({ "error": t("unknown request") });
+                };
+                let Some(tool) = pack.tools.iter().find(|t| t.id == text("id")) else {
+                    return json!({ "error": t("unknown request") });
+                };
+                json!(tools::uninstall_info(&pack.tools, tool))
+            }
+            "uninstall" => {
+                let pack = text("pack");
+                let id = text("id");
+                if let Some(ask) = self.needs_password_for_uninstall(&pack, &id) {
+                    let mut state = self.tool_state(&pack, false);
                     state["needAdmin"] = ask;
                     return state;
                 }
-                self.start_install(&text("pack"), ids);
-                self.tool_state(&text("pack"), false)
+                self.start_uninstall(&pack, id);
+                self.tool_state(&pack, false)
             }
             "admin_password" => {
-                let secret = Secret::new(text("password"));
-                let ok = !self.installer.busy.load(Relaxed) && admin::verify(&secret);
-                let mut held = self.admin.lock().unwrap();
-                if ok {
-                    *held = (Some(Arc::new(secret)), 0);
-                } else {
-                    held.1 += 1;
+                if self.installer.busy.load(Relaxed) {
+                    let wrong = self.admin.lock().unwrap().wrong_attempts();
+                    return json!({ "ok": false, "wrong": wrong, "locked": false });
                 }
-                json!({ "ok": ok, "wrong": held.1 })
+                let secret = Secret::new(text("password"));
+                let (ok, wrong, locked) = self.admin.lock().unwrap().submit_with(secret, admin::verify);
+                json!({ "ok": ok, "wrong": wrong, "locked": locked })
             }
             "admin_forget" => {
-                *self.admin.lock().unwrap() = (None, 0);
+                self.admin.lock().unwrap().invalidate();
                 json!({})
             }
             "ready" | "ready_act" => {
                 let tool = tools::packs().into_iter().filter(|p| p.id == text("pack")).flat_map(|p| p.tools).find(|t| t.id == text("id"));
                 let Some(tool) = tool else { return json!({}) };
                 let file = self.confirmations();
-                // Only the PATH repair touches what a running install also writes.
+                // PATH repair touches the same shell profiles that install, uninstall, and settings rollback write.
                 if path == "ready_act" && !(text("action") == "fix_path" && self.installer.busy.load(Relaxed)) {
                     ready::act(&tool, &text("key"), &text("action"), &file);
                 }
                 ready::report(&tool, &file)
             }
-            "setup" => self.setup_state(body["fixture"].as_str().is_some_and(|f| !f.is_empty()), body["apply"].as_bool().unwrap_or(false)),
+            "setup" => {
+                let simulated = body["fixture"].as_str().is_some_and(|f| !f.is_empty());
+                let mut action = text("action");
+                if action.is_empty() && body["apply"].as_bool().unwrap_or(false) {
+                    action = "apply".into();
+                }
+                self.setup_state(simulated, &action)
+            }
             "install_cancel" => {
                 self.installer.cancel.store(true, Relaxed);
                 self.tool_state(&text("pack"), false)
@@ -357,13 +549,15 @@ impl App {
                 self.job.cancel.store(true, Relaxed);
                 self.installer.cancel.store(true, Relaxed);
                 self.accessories.cancel_and_wait();
-                // Chờ bộ cài dừng và dọn file tạm trước khi thoát.
-                for _ in 0..50 {
+                self.admin.lock().unwrap().invalidate();
+                // Wait for active installer/uninstaller to unwind cleanly, then sweep any remaining resources.
+                for _ in 0..160 {
                     if !self.installer.busy.load(Relaxed) {
                         break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
+                tools::emergency_cleanup();
                 let _ = self.save();
                 cleanup_after_exit();
                 json!({})
@@ -383,7 +577,6 @@ impl App {
         self.job.cancel.store(false, Relaxed);
         let app = self.clone();
         std::thread::spawn(move || {
-            // Giữ máy thức trong lúc đo; caffeinate tự thoát khi app thoát.
             let awake = std::process::Command::new("/usr/bin/caffeinate").args(["-dims", "-w", &std::process::id().to_string()]).spawn();
             for step in 0..3 {
                 if app.job.cancel.load(Relaxed) {
@@ -394,7 +587,6 @@ impl App {
                     1 => stress::memory(&app.job, 64.0),
                     _ => stress::cpu_gpu(&app.job, minutes, &caps),
                 };
-                // Không ghi đè kết quả đã đo bằng "chưa kiểm" khi bấm dừng.
                 app.update(|s| items.into_iter().filter(|i| i.status != NotChecked || !app.job.cancel.load(Relaxed)).for_each(|i| s.put(i)));
             }
             if let Ok(mut c) = awake {
@@ -406,9 +598,8 @@ impl App {
         });
     }
 
-    /// Một lần hỏi mật khẩu admin (hộp thoại của macOS), chỉ chạy lệnh đọc.
+    /// One-time macOS authorization prompt (read-only hardware/MDM/firmware inspection).
     fn admin_check(&self) {
-        // Mac Intel: hỏi thêm mật khẩu firmware (lệnh chỉ đọc; Apple Silicon không có).
         let script = "do shell script \"/usr/bin/profiles show -type enrollment 2>&1; echo ----; /bin/ls /Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports/Retired 2>/dev/null; /usr/sbin/firmwarepasswd -check 2>/dev/null; true\" with administrator privileges";
         let out = sys::run("/usr/bin/osascript", &["-e", script], 240);
         let Some(out) = out.filter(|o| o.ok) else { return };
@@ -433,7 +624,7 @@ impl App {
     }
 }
 
-/// Đọc kết quả `profiles show -type enrollment`. Không nhận ra thì để "chưa kiểm".
+/// Parses `profiles show -type enrollment`; unrecognized output remains `NotChecked`.
 fn dep_status(out: &str) -> Status {
     if ["OrganizationName", "ConfigurationURL", "ConfigurationWebURL"].iter().any(|k| out.contains(k)) {
         Fail
@@ -444,10 +635,9 @@ fn dep_status(out: &str) -> Status {
     }
 }
 
-/// Những gì đang cắm: trang so hai lần chụp để biết cổng vừa thử có nhận hay không.
+/// Snapshot of currently connected port devices for diff-based port testing.
 fn port_snapshot() -> Vec<Value> {
     let mut v = Vec::new();
-    // Data only: the port test matches on `kind` and words the label itself.
     let port = |kind: &str, args: Vec<String>| json!({ "kind": kind, "args": args });
     if let Some(list) = sys::plist_out("/usr/sbin/ioreg", &["-a", "-r", "-c", "IOUSBHostDevice", "-l"]).and_then(|p| p.into_array()) {
         for d in list.iter().filter_map(|d| d.as_dictionary()) {
@@ -492,7 +682,6 @@ fn port_snapshot() -> Vec<Value> {
     v
 }
 
-/// Chỉ mở đúng các đích cố định này.
 fn open_fixed(what: &str) {
     let url = match what {
         "coverage" => "https://checkcoverage.apple.com/",
@@ -505,7 +694,7 @@ fn open_fixed(what: &str) {
     let _ = sys::run("/usr/bin/open", &[url], 10);
 }
 
-/// Sau khi app thoát: thu hồi quyền camera/micro và xóa dữ liệu macOS tạo cho app.
+/// After exit: revokes temporary TCC camera/mic permissions and removes transient app caches.
 fn cleanup_after_exit() {
     let home = std::env::var("HOME").unwrap_or_default();
     if home.is_empty() {
@@ -533,5 +722,24 @@ mod tests {
         assert_eq!(dep_status("Error fetching Device Enrollment configuration: Client is not DEP enabled."), Pass);
         assert_eq!(dep_status("Device Enrollment configuration:\n(null)"), Pass);
         assert_eq!(dep_status("Error: could not connect"), NotChecked);
+    }
+
+    #[test]
+    fn concurrency_guard_blocks_conflicting_operations_while_installer_is_busy() {
+        let dir = std::env::temp_dir().join(format!("kt-core-busy-{}", std::process::id()));
+        let app = App::new(dir.clone());
+        app.installer.busy.store(true, Relaxed);
+
+        // Password submission is rejected while busy.
+        let pw = app.handle("admin_password", json!({"password": "abc"}));
+        assert_eq!(pw["ok"], false);
+
+        // Mutating setup action is blocked cleanly instead of racing on shell profiles or Dock.
+        let setup = app.handle("setup", json!({"action": "revoke_path"}));
+        assert_eq!(setup["busy"], true);
+        assert!(!setup["log"].as_array().unwrap().is_empty());
+
+        app.installer.busy.store(false, Relaxed);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
