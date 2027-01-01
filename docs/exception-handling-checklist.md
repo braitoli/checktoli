@@ -1,242 +1,245 @@
 # Checktoli Exception-Handling Audit & Fix Checklist
 
-Comprehensive exception-handling audit of `braitoli/checktoli` covering mid-install failures, cancellation/termination, idempotent retries, atomic rollback and settings revocation, per-tool uninstallation, concurrency guards, askpass security, and 10-language localization parity.
+Comprehensive exception-handling audit and remediation of `braitoli/checktoli` covering mid-install failures, cancellation/termination, idempotent retries, atomic rollback and settings revocation, per-tool uninstallation, concurrency guards, askpass security, and 10-language localization parity.
 
 ---
 
-## Summary Table
+## Summary Table (24 / 24 Fixed & Verified)
 
 | ID | Priority | Category | Title | Status |
 |---|---|---|---|---|
-| EX-01 | P0 | 1. Mid-Install Failure | Stalled download hang, empty/corrupt archive detection, nested `.app` / `.pkg` archive handling, and partial file cleanup | `[ ]` |
-| EX-02 | P0 | 1. Mid-Install Failure | Leftover mounted DMG volume leak on attach error, cancel, or busy unmount | `[ ]` |
-| EX-03 | P1 | 1. Mid-Install Failure | Actionable error classification for package/system failures (`ENOSPC`, Homebrew lock, permission denied, network/DNS) | `[ ]` |
-| EX-04 | P0 | 1. Mid-Install Failure | Zero-fallback UI/core state: `phase == "failed"` masked by green `"Ready to use"` when previous/partial binary exists | `[ ]` |
-| EX-05 | P1 | 1. Mid-Install Failure | Dead-PID staging directory leaks (`/Applications/.checktoli-*`, `checktoli-install-*`, `kt-ask-*`) after crashes | `[ ]` |
-| EX-06 | P0 | 2. Cancel / Stop / Quit | Uncancellable & unbounded `codesign` / `spctl` / `shasum` calls and immediate `SIGKILL` leaving Homebrew locks | `[ ]` |
-| EX-07 | P1 | 2. Cancel / Stop / Quit | Active cancelled tool misclassified as `"failed"` instead of `"cancelled"` (`Stopped`) while preserving completed tools | `[ ]` |
-| EX-08 | P0 | 2. Cancel / Stop / Quit | App quit and POSIX signal (`SIGTERM`/`SIGINT`/`SIGHUP`) cleanup of child process groups, DMG mounts, staging dirs, and askpass sockets | `[ ]` |
-| EX-09 | P1 | 2. Cancel / Stop / Quit | Single-tool and batch cancellation UX clarity (running row indicator + immediate Stop response) | `[ ]` |
-| EX-10 | P1 | 3. Retry | Dedicated single-tool `Retry` button and batch `Retry failed` toolbar flow | `[ ]` |
-| EX-11 | P0 | 3. Retry | Strictly idempotent retry across shell profiles, stale DMG mounts, broken `.Trash`/old CLI symlinks, and multi-formula `brew` repairs | `[ ]` |
-| EX-12 | P1 | 3. Retry | Sparkle appcast XML tag boundary bug risking delta enclosure selection on malformed feeds | `[ ]` |
-| EX-13 | P0 | 3. Retry | In-memory verified admin password TTL reuse on retry with live re-verification and clean re-prompt on expiry/skip/invalidation | `[ ]` |
-| EX-14 | P0 | 4. Rollback / Revoke | Atomic same-volume backup-before-replace & rollback on `.app` install/upgrade failure (fixing missing `~/.Trash` `ENOENT` and `EXDEV`) | `[ ]` |
-| EX-15 | P0 | 4. Rollback / Revoke | User-accessible Dock restore from Checktoli's saved backup plist with plist validation and backup availability state | `[ ]` |
-| EX-16 | P1 | 4. Rollback / Revoke | Trackpad tap-to-click prior-state snapshot (`trackpad-prior.json`) and true previous-value revert | `[ ]` |
-| EX-17 | P0 | 4. Rollback / Revoke | Delimited `# >>> checktoli >>>` / `# <<< checktoli <<<` shell profile PATH management and clean revocation without touching user lines | `[ ]` |
-| EX-18 | P0 | 5. Uninstall | Per-tool Uninstall across all pack install types (`.app`, Cask, Url, Sparkle, AppStore, Script CLI, Homebrew, Brew formulae, Npm) | `[ ]` |
-| EX-19 | P0 | 5. Uninstall | Running app detection and graceful quit (`osascript` quit + user-cancel detection + background helper termination) before removal | `[ ]` |
-| EX-20 | P0 | 5. Uninstall | Admin-owned `.app` / Homebrew uninstall via `Askpass`, post-uninstall verification, and external-install detection | `[ ]` |
-| EX-21 | P1 | 5. Uninstall | Reverse-dependency & shared-runtime confirmation warnings (e.g., Homebrew / Node.js with dependent pack tools or casks/formulae) | `[ ]` |
-| EX-22 | P0 | 6. Concurrency & Security | Unified operation guard preventing concurrent Install, Uninstall, Settings Apply/Rollback, and `fix_path` races | `[ ]` |
-| EX-23 | P0 | 6. Concurrency & Security | Askpass security hardening: `$TMPDIR` >104-byte socket fallback & shell escaping, special-char password support, 3-attempt limit, and log redaction | `[ ]` |
-| EX-24 | P0 | 6. Localization & Setup | Preserve per-tool `Set up` checklist (`Broken` diagnostic + System Settings deep links) and 100% key parity across all 10 languages | `[ ]` |
+| EX-01 | P0 | 1. Mid-Install Failure | Stalled download timeout, CDN HTTP/2 stream-reset HTTPS/1.1 recovery (`curl` 92/16/18/56), empty/HTML/`.pkg` archive detection, nested `.app` discovery, and partial file cleanup | `[x]` |
+| EX-02 | P0 | 1. Mid-Install Failure | RAII DMG mount guard (`st_dev` mountpoint check + multi-stage `hdiutil`/`diskutil` detach) preventing leaked volumes on attach error, cancel, or busy unmount | `[x]` |
+| EX-03 | P1 | 1. Mid-Install Failure | Actionable localized error classification (`ENOSPC`, Homebrew lock, permission denied, network/DNS/HTTP2 errors) | `[x]` |
+| EX-04 | P0 | 1. Mid-Install Failure | Zero-fallback UI/core state: `phase == "failed"` never masked by green `"Ready to use"` even when an older/partial binary exists | `[x]` |
+| EX-05 | P1 | 1. Mid-Install Failure | Dead-PID staging/temp/askpass sweep (`/Applications/.checktoli-*`, `checktoli-install-*`, `kt-ask-*`) after hard crashes | `[x]` |
+| EX-06 | P0 | 2. Cancel / Stop / Quit | Cancellable, timeout-bounded `codesign` / `spctl` / `shasum` subprocesses and two-stage (`SIGTERM` -> `SIGKILL`) process-group termination | `[x]` |
+| EX-07 | P1 | 2. Cancel / Stop / Quit | User-cancelled active and queued tools marked `"cancelled"` (`Stopped`) separately from `"failed"`, preserving already-completed tools | `[x]` |
+| EX-08 | P0 | 2. Cancel / Stop / Quit | App quit and async-signal-safe POSIX self-pipe handler (`SIGTERM`/`SIGINT`/`SIGHUP`) cleaning process groups, DMG mounts, staging dirs, and askpass sockets | `[x]` |
+| EX-09 | P1 | 2. Cancel / Stop / Quit | Immediate `"Stopping…"` feedback and per-row + toolbar `Stop` controls for single-tool and batch runs | `[x]` |
+| EX-10 | P1 | 3. Retry | Dedicated single-tool `Retry` button and batch `Retry ({0})` toolbar action | `[x]` |
+| EX-11 | P0 | 3. Retry | Strictly idempotent retry across shell profiles, stale DMG mounts, `.Trash`/stale CLI symlinks, and multi-formula `brew` partial repairs | `[x]` |
+| EX-12 | P1 | 3. Retry | Sparkle appcast XML tag boundary & `<sparkle:deltas>` stripping preventing delta enclosure selection | `[x]` |
+| EX-13 | P0 | 3. Retry | In-memory verified admin password 15-min TTL reuse on retry with live re-verification and clean re-prompt on expiry/skip/auth failure | `[x]` |
+| EX-14 | P0 | 4. Rollback / Revoke | Atomic same-volume backup-before-replace & automatic rollback on `.app` install/upgrade failure (creating `~/.Trash` `0700` when absent) | `[x]` |
+| EX-15 | P0 | 4. Rollback / Revoke | User-accessible Dock restore from saved backup plist with `persistent-apps` validation and `Backups/Restored/` archival | `[x]` |
+| EX-16 | P1 | 4. Rollback / Revoke | Trackpad tap-to-click prior-state snapshot (`trackpad-prior.json`, including previously unset keys) and true previous-value revert | `[x]` |
+| EX-17 | P0 | 4. Rollback / Revoke | Delimited `# >>> checktoli >>>` / `# <<< checktoli <<<` shell profile PATH management and clean revocation preserving 100% of user lines | `[x]` |
+| EX-18 | P0 | 5. Uninstall | Per-tool Uninstall across all pack types (`.app`, Cask, Url, Sparkle, AppStore, Script CLI, Homebrew, Brew formulae, Npm) | `[x]` |
+| EX-19 | P0 | 5. Uninstall | Running app detection and graceful quit (`osascript` quit + user-cancel `-128` abort + `LSUIElement` `SIGTERM` fallback) before removal | `[x]` |
+| EX-20 | P0 | 5. Uninstall | Admin-owned `.app` / Homebrew uninstall via `Askpass`, strict post-uninstall `State::Missing` verification, and external-install detection | `[x]` |
+| EX-21 | P1 | 5. Uninstall | Reverse-dependency & shared-runtime confirmation warnings (dependent pack tools + managed Homebrew formula/cask count) | `[x]` |
+| EX-22 | P0 | 6. Concurrency & Security | Unified atomic busy guard preventing concurrent Install, Uninstall, Settings Apply/Rollback, `admin_password`, and `fix_path` races | `[x]` |
+| EX-23 | P0 | 6. Concurrency & Security | Askpass hardening: >104-byte `$TMPDIR` `/tmp` fallback, single-quote escaping, special-char/Unicode passwords, 3-attempt lockout, and log redaction | `[x]` |
+| EX-24 | P0 | 6. Localization & Setup | Per-tool `Set up` checklist (`Broken` diagnostic + System Settings deep links) and 100% parity across all 10 languages (731 keys/catalog) | `[x]` |
 
 ---
 
-## Detailed Audit & Remediation Plan
+## Detailed Audit, Root Causes & Verified Fixes
 
 ### Category 1: Mid-Install Failure (`đang cài thì lỗi`)
 
-#### `[ ]` EX-01 (P0) — Stalled download hang, empty/corrupt archive detection, nested `.app` / `.pkg` handling, and partial file cleanup
-- **Root Cause (`src/tools.rs:483-525`)**:
-  1. `download()` runs `curl` with `--connect-timeout 20` and a 3600s total timeout, but lacks `--speed-limit` / `--speed-time`; a dropped TCP connection hangs for 1 full hour.
-  2. Failed `curl` leaves partial `work/download` on disk until `work` teardown.
-  3. `install_app()` reads 2 magic bytes (`PK`) and feeds everything else (including empty HTTP 200 responses, HTML error pages, or standalone `.pkg` files) into `hdiutil attach`, producing cryptic errors.
-  4. `place()` only checks `root.join(app)` at depth 0; ZIPs/DMGs that place `<App.app>` inside a single versioned subfolder fail with `"the download does not contain {0}"`, and archives containing only a `.pkg` installer do not explain or handle it.
-- **Planned Fix**:
-  - Add `--speed-limit 1024 --speed-time 30 --retry-connrefused` to `curl`, and immediately remove partial `to` file when `download()` fails.
-  - Validate downloaded file is non-empty and meets minimum header size; detect `.zip` (`PK\x03\x04`), `.pkg` (`xar!`), or HTML/text error responses explicitly before `hdiutil attach`.
-  - Locate `<App.app>` at top level or one non-symlink directory deep inside extracted ZIP / mounted DMG; if a DMG/archive only provides a `.pkg` and no `.app`, surface an explicit error (or install only when pinned/supported) and never silently pass.
+#### `[x]` EX-01 (P0) — Stalled download hang, CDN HTTP/2 stream-reset recovery, corrupt/HTML/`.pkg` detection, nested `.app` discovery, and partial file cleanup
+- **Root Cause (`src/tools.rs`)**:
+  1. `download()` lacked `--speed-limit` / `--speed-time`, allowing half-open TCP drops to stall for 3600s, and did not retry over `--http1.1` when CDNs reset large HTTP/2 streams (reproduced on real hardware with `LarkSuite.app`: `curl: (92) HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR`).
+  2. Failed downloads left partial `work/download` files behind until directory teardown.
+  3. `install_app()` checked only 2 bytes (`PK`) and passed empty files, HTML error pages, or `.pkg` (`xar!`) archives to `hdiutil attach`.
+  4. `place()` looked only at `root.join(app)` (depth 0), missing `<Subfolder>/<App.app>` layouts.
+- **Fix & Verification**:
+  - Added `--speed-limit 1024 --speed-time 30 --retry-connrefused`, immediate partial-file deletion on error, and automatic HTTPS/1.1 (`--http1.1`) fallback when `curl` reports HTTP/2 stream errors (`16`/`18`/`56`/`92`).
+  - Added `inspect_archive_header()` (rejecting 0-byte, HTML, and raw `.pkg` downloads) and `find_bundle_in_archive()` (depth 0 + depth 1 non-symlink directories).
+  - Verified by `tools::tests::archive_header_and_nested_bundle_discovery_reject_bad_downloads`, `tests/exceptions.rs`, and real-Mac `E2E-4` + `E2E-6` (`LarkSuite.app` `147.0.7727.149` installed cleanly on `marketing03`).
 
-#### `[ ]` EX-02 (P0) — Leftover mounted DMG volume leak on attach error, cancel, or busy unmount
-- **Root Cause (`src/tools.rs:515-524, 708-710`)**:
-  1. If `self.exec(..., "Opening the DMG", ...)` fails or is cancelled right after `hdiutil attach` mounts `work/mnt`, the `?` operator returns early and skips `hdiutil detach`.
-  2. `hdiutil detach -quiet -force` runs synchronously with no timeout and no retry if Spotlight/`codesign` briefly holds a file descriptor.
-  3. Line 708 checks `work.join("mnt").read_dir().is_ok_and(|mut d| d.next().is_some())` instead of comparing filesystem device IDs (`st_dev`), and leaves the entire `work` directory (including multi-hundred-MB `work/download`) leaked on disk whenever `mnt` fails to detach.
-- **Planned Fix**:
-  - Introduce an RAII `DmgMount` guard + `detach_dmg(&mount)` helper with bounded timeout and retry (`hdiutil detach` → `hdiutil detach -force` → `/usr/sbin/diskutil unmount force`) using POSIX `st_dev` comparison (`is_mountpoint`) to detect active mounts accurately.
-  - Always delete `work/download` and `work/out` unconditionally on exit even if the kernel still holds `mnt`, and register active mounts in `Installer` so cancellation/quit cleans them up.
+#### `[x]` EX-02 (P0) — Leftover mounted DMG volume leak on attach error, cancel, or busy unmount
+- **Root Cause (`src/tools.rs`)**:
+  - Early `?` return from `hdiutil attach` skipped `hdiutil detach`; `detach` had no timeout or fallback; mount check used `read_dir().next().is_some()` instead of POSIX `st_dev` comparison and left `work/download` on disk if `mnt` stayed busy.
+- **Fix & Verification**:
+  - Implemented `is_mountpoint()` (`st_dev` comparison), multi-stage `detach_dmg()` (`hdiutil detach` -> `-force` -> `diskutil unmount force`), and RAII `DmgGuard` registered in `ACTIVE` *before* `hdiutil attach`.
+  - Unconditionally deletes `work/download` and `work/out` during `cleanup_work_dir()`.
+  - Verified by `tools::tests::real_dmg_mount_detaches_cleanly_on_failure_and_leaves_no_mount` and real-Mac `E2E-5`.
 
-#### `[ ]` EX-03 (P1) — Actionable error classification for package/system failures
-- **Root Cause (`src/tools.rs:461-466, 585-646`)**:
-  - `exec()` formats raw 4-line command output tail without translating common system failure modes into actionable user guidance (`No space left on device`, Homebrew lock contention `has already locked`, `Permission denied`, DNS/TLS/offline `curl` exit codes 6/7/28/35/56/60).
-- **Planned Fix**:
-  - Classify common failure signatures (`ENOSPC` / disk full, active Homebrew lock file/process, permission denied, network unreachable/timeout) into localized, actionable error messages while keeping full raw output in `~/Library/Logs/Checktoli/install.log` and concise detail in the message.
+#### `[x]` EX-03 (P1) — Actionable error classification for package/system failures
+- **Root Cause (`src/tools.rs`)**:
+  - Raw command tail did not translate disk-full (`ENOSPC`), Homebrew lock contention, permission denied, or network/DNS/HTTP2 exit codes into clear localized explanations.
+- **Fix & Verification**:
+  - Added `classify_exec_failure()` mapping `No space left on device`, `has already locked`, `Permission denied`, sudo auth rejections, and `curl` network exit codes (`6, 7, 16, 18, 28, 35, 56, 60, 92`) into localized messages while preserving full diagnostics in `install.log`.
+  - Verified by `tools::tests::failed_command_redacts_secrets_classifies_errors_and_kills_child_tree_on_cancel` and real-Mac `E2E-4`.
 
-#### `[ ]` EX-04 (P0) — Zero-fallback UI/core state: `phase == "failed"` masked by green `"Ready to use"`
-- **Root Cause (`app/Core.swift:49`, `app/Tools.swift:98-120`, `src/tools.rs:711-724`)**:
-  - `ToolItem.complete` is `state == "installed" && onPath` without checking `phase`. If an install/upgrade step fails after binaries exist (e.g. `install_brew` fails writing `~/.docker/config.json`, or a reinstall/uninstall fails), `t.complete` evaluates to `true`, rendering a green checkmark, `"Ready to use"`, and hiding the `Install`/`Retry` button despite `t.phase == "failed"`.
-- **Planned Fix**:
-  - Require `phase != "failed"` in `ToolItem.complete`, give `failed` precedence in row icon/badge/actions, and in `Installer::run` roll back newly placed broken `.app` artifacts when post-install `check(t)` fails.
+#### `[x]` EX-04 (P0) — Zero-fallback UI/core state: `phase == "failed"` never masked by green `"Ready to use"`
+- **Root Cause (`app/Core.swift`, `app/Tools.swift`, `src/tools.rs`)**:
+  - `ToolItem.complete` checked `state == "installed" && onPath` without excluding `phase == "failed"`, causing failed upgrades/post-steps or failed uninstalls to display a green checkmark and hide `Retry`.
+- **Fix & Verification**:
+  - Updated `ToolItem.complete` to `state == "installed" && onPath && phase != "failed"`, prioritized `failed` and `cancelled` badges/buttons in `ToolsView`, and rolled back broken `.app` placements in `place_into()`.
 
-#### `[ ]` EX-05 (P1) — Dead-PID staging directory leaks after crashes
-- **Root Cause (`src/tools.rs:533, 704`, `src/admin.rs:67`)**:
-  - Crash or `SIGKILL` leaves `/Applications/.checktoli-<old_pid>*`, `$TMPDIR/checktoli-install-<old_pid>-*`, and `$TMPDIR/kt-ask-<old_pid>-*` behind indefinitely because future runs only delete directories matching `std::process::id()`.
-- **Planned Fix**:
-  - Add `sweep_stale_temp()` checking PID liveness (`libc::kill(pid, 0) == -1 && errno == libc::ESRCH`), detaching any stale DMG mounts and removing dead-PID staging/temp/askpass folders safely on installer startup.
+#### `[x]` EX-05 (P1) — Dead-PID staging directory leaks after crashes
+- **Root Cause (`src/tools.rs`, `src/admin.rs`)**:
+  - Previous crashes or `SIGKILL` left `/Applications/.checktoli-<dead_pid>*`, `checktoli-install-<dead_pid>-*`, and `kt-ask-<dead_pid>-*` behind indefinitely.
+- **Fix & Verification**:
+  - Added `tools::sweep_stale_artifacts()` and `admin::sweep_stale()` verifying `admin::pid_alive(pid)` (`kill(pid, 0)` / `ESRCH`) and detaching/removing dead-PID directories owned by the current user.
+  - Verified by `tests/exceptions.rs::askpass_socket_cleanup_dead_pid_sweep_and_core_concurrency_guards_hold`.
 
 ---
 
 ### Category 2: Cancel / Stop / App Quit Mid-Install (`đang cài thì dừng`)
 
-#### `[ ]` EX-06 (P0) — Uncancellable & unbounded `codesign` / `spctl` / `shasum` calls and immediate `SIGKILL`
-- **Root Cause (`src/tools.rs:149-151, 469, 498, 543-547`)**:
-  1. `ran_ok()` runs `codesign --verify --deep` and `spctl --assess` with no timeout and without checking `self.cancel`; `shasum -a 256` uses `sys::stdout` which also ignores `self.cancel`. On large bundles (LibreOffice, Lark), Stop/Quit freezes for 15–45s.
-  2. `exec()` immediately sends `SIGKILL` to the process group, preventing `brew` and `hdiutil` from releasing lock files cleanly.
-- **Planned Fix**:
-  - Route `shasum`, `codesign`, and `spctl` through a cancellable, timeout-bounded process-group helper that polls `self.cancel` every 50ms.
-  - Implement two-stage process-group termination (`SIGTERM` to `-pgid`, poll up to 800ms for graceful exit, then `SIGKILL` to `-pgid`).
+#### `[x]` EX-06 (P0) — Cancellable `codesign` / `spctl` / `shasum` and two-stage process-group termination
+- **Root Cause (`src/tools.rs`)**:
+  - `codesign`, `spctl`, and `shasum` ran uncancellably without process-group tracking, stalling Stop/Quit up to 45s on large apps; `exec()` sent immediate `SIGKILL`, preventing `brew`/`hdiutil` lock cleanup.
+- **Fix & Verification**:
+  - Routed `shasum`, `codesign`, and `spctl` through `run_cancellable()` (40ms cancel polling in `.process_group(0)`), and implemented `terminate_pgid()` (`SIGTERM` with 800ms grace period followed by `SIGKILL`).
+  - Verified by `failed_command_redacts_secrets_classifies_errors_and_kills_child_tree_on_cancel` (grandchild PID termination verified) and real-Mac `E2E-5` (batch stopped in 1.56s).
 
-#### `[ ]` EX-07 (P1) — Active cancelled tool misclassified as `"failed"` instead of `"cancelled"`
-- **Root Cause (`src/tools.rs:471, 666-669, 723`, `app/Tools.swift:89-95`)**:
-  - When Stop is clicked, queued tools become `"skipped"` (`Stopped`), but the currently executing tool hits `(Err(e), _) => self.set(&t.id, "failed", e)` and is counted under `"Could not install: {0}"`.
-- **Planned Fix**:
-  - Distinguish user cancellation (`self.cancel.load(Relaxed)`) from errors: mark interrupted active and queued unstarted tools with `phase = "cancelled"` (`Stopped`), preserve all already-completed tools (`phase = "done"`), and report stopped count separately from failed count in summary while keeping both eligible for Retry.
+#### `[x]` EX-07 (P1) — Distinguish user-cancelled tools (`"cancelled"`) from errors (`"failed"`)
+- **Root Cause (`src/tools.rs`, `app/Tools.swift`)**:
+  - Active interrupted tools were marked `"failed"` and counted under `"Could not install"`.
+- **Fix & Verification**:
+  - Introduced `ExecErr::Cancelled`; both the active interrupted tool and queued unstarted tools transition to `phase = "cancelled"` (`Stopped`) while completed tools stay `phase = "done"`. Summary displays `Stopped: {0}` separately.
+  - Verified on `marketing03` in `E2E-5` (`shear` stayed `done`/`installed`; active `libreoffice` and queued `uv` became `cancelled`/`missing`).
 
-#### `[ ]` EX-08 (P0) — App quit and POSIX signal (`SIGTERM`/`SIGINT`/`SIGHUP`) cleanup
-- **Root Cause (`src/core.rs:355-368`, `src/admin.rs:58-107`)**:
-  - `quit` did not wipe held in-memory `self.admin` credentials, could time out before `codesign` finished, and POSIX termination signals (`SIGTERM`/`SIGINT`/`SIGHUP`) bypassed `applicationWillTerminate`, leaving askpass sockets, child process groups, DMG mounts, and `/Applications/.checktoli-*` behind.
-- **Planned Fix**:
-  - Track active child `pgid`, active `Askpass` directories, active DMG mountpoints, and active `/Applications/.checktoli-*` staging directories in a global signal-safe/mutex registry; register a dedicated signal-watcher thread (`sigwait` / handler for `SIGINT`, `SIGTERM`, `SIGHUP`) and invoke `cleanup_active()` on both `"quit"` and signal termination, plus unconditionally zero/drop `self.admin`.
+#### `[x]` EX-08 (P0) — App quit and POSIX signal (`SIGTERM`/`SIGINT`/`SIGHUP`) cleanup
+- **Root Cause (`src/core.rs`)**:
+  - `quit` did not wipe held in-memory `SessionAdmin` credentials, and POSIX termination signals bypassed `applicationWillTerminate`.
+- **Fix & Verification**:
+  - Added async-signal-safe POSIX self-pipe signal handler (`SIGINT`, `SIGTERM`, `SIGHUP`) waking a cleanup thread that calls `tools::emergency_cleanup()` (terminating active `pgids`, detaching active DMGs, removing staging dirs and `kt-ask-*` sockets), and wiped `SessionAdmin` on `quit`.
+  - Verified on `marketing03` in `E2E-8` (`SIGTERM` on live `Checktoli.app` exited cleanly with zero temp/askpass residue).
 
-#### `[ ]` EX-09 (P1) — Single-tool and batch cancellation UX clarity
-- **Root Cause (`app/Tools.swift:43-48, 124-131`)**:
-  - Single-tool installs only showed `Stop` in the top toolbar, not on the active row, and `Stop` gave no immediate `"Stopping…"` feedback while waiting for child cleanup.
-- **Planned Fix**:
-  - Show immediate `"Stopping…"` state and allow cancelling directly from either the top toolbar `Stop` button or the currently running tool row.
+#### `[x]` EX-09 (P1) — Single-tool and batch cancellation UX clarity
+- **Root Cause (`app/Tools.swift`, `src/core.rs`)**:
+  - No `"Stopping…"` transition state and no per-row `Stop` button on the active running tool.
+- **Fix & Verification**:
+  - Exposed `cancelling` boolean in `ToolState` JSON and added `Stop` / `Stopping…` controls in both the top toolbar and the active tool row.
 
 ---
 
 ### Category 3: Retry (`thử lại`)
 
-#### `[ ]` EX-10 (P1) — Dedicated single-tool `Retry` button and batch `Retry failed` toolbar flow
-- **Root Cause (`app/Tools.swift:37-49, 124-131`)**:
-  - Failed, stopped, or broken rows only showed `"Install"`, and the toolbar lacked a `"Retry failed ({0})"` action to re-run only failed/cancelled/broken tools without re-selecting manually.
-- **Planned Fix**:
-  - Show `"Retry"` on rows with `phase == "failed" || phase == "cancelled" || state == "broken"`, and add `"Retry ({0})"` in the toolbar whenever retryable tools exist and `!busy`.
+#### `[x]` EX-10 (P1) — Dedicated single-tool `Retry` button and batch `Retry ({0})` toolbar flow
+- **Root Cause (`app/Tools.swift`)**:
+  - Failed, stopped, and broken tools lacked a dedicated `Retry` action and toolbar batch retry button.
+- **Fix & Verification**:
+  - Added `ToolItem.retryable`, row-level `Retry` button, `ToolSetupSheet` `Retry` action for broken installs, and toolbar `Retry ({0})` button.
 
-#### `[ ]` EX-11 (P0) — Strictly idempotent retry across shell profiles, DMG mounts, CLI symlinks, and multi-formula `brew`
-- **Root Cause (`src/shellpath.rs:100-116`, `src/tools.rs:259-272, 391-400, 636-637, 704-706`)**:
-  1. `ensure_shellenv` (`tools.rs`) and `shellpath::ensure` both wrote `brew shellenv` independently; failed `shellpath::ensure` runs left dead PATH lines in both login and rc files.
-  2. Retrying in the same process called `fs::remove_dir_all(&work)` BEFORE detaching `work/mnt`, failing with `Resource busy` if an earlier mount survived.
-  3. `link_cli()` kept symlinks pointing to `.Trash` or stale app paths because `.exists()` remained true while in Trash.
-  4. `install_brew()` only checked `find_in(&dirs, f).is_none()`, skipping broken existing binaries when at least one sibling formula was missing.
-- **Planned Fix**:
-  - Unify all profile edits through marker-delimited `shellpath` helpers; roll back ineffective profile additions when `ensure` returns `false`.
-  - Detach any existing `work/mnt` before removing `work` and use a monotonic run sequence ID so retries always get a clean work directory.
-  - Refresh `link_cli` symlinks when they point into `.Trash` or a stale copy of the same `.app` bundle.
-  - Probe each formula binary in `install_brew` so broken formulae are reinstalled alongside missing ones.
+#### `[x]` EX-11 (P0) — Strictly idempotent retry across shell profiles, DMG mounts, CLI symlinks, and multi-formula `brew`
+- **Root Cause (`src/shellpath.rs`, `src/tools.rs`)**:
+  - Duplicate profile writers, ineffective PATH additions left behind on failure, `work/mnt` deleted before detaching, `.Trash`-pointing CLI symlinks not refreshed, and broken sibling formulae skipped when one formula was missing.
+- **Fix & Verification**:
+  - Unified all profile updates under `shellpath` markers with rollback on failed `ensure()`, detached `mnt` before work-dir cleanup with monotonic sequence IDs, refreshed stale/Trash bundle symlinks in `link_cli()`, and probed each formula in `install_brew()` to `reinstall` broken binaries alongside `install`ing missing ones.
+  - Verified by unit/integration tests and real-Mac `E2E-6` idempotent retry run.
 
-#### `[ ]` EX-12 (P1) — Sparkle appcast XML tag boundary bug
-- **Root Cause (`src/tools.rs:403-406`)**:
-  - `xml.split_once("<enclosure")?.1.split_once("url=\"")` did not bound the search to the closing `>` of the first `<enclosure>` tag, allowing fallback into `<sparkle:deltas>`.
-- **Planned Fix**:
-  - Strip `<sparkle:deltas>...</sparkle:deltas>` blocks first and parse `url="..."` / `url='...'` strictly within the `<enclosure ...>` tag attributes; decode XML entities (`&amp;`).
+#### `[x]` EX-12 (P1) — Sparkle appcast XML tag boundary & delta exclusion
+- **Root Cause (`src/tools.rs`)**:
+  - Unbounded `split_once("url=\"")` could cross `>` into `<sparkle:deltas>`.
+- **Fix & Verification**:
+  - Stripped `<sparkle:deltas>...</sparkle:deltas>` blocks first and bounded attribute parsing strictly within each `<enclosure ...>` tag.
+  - Verified by `tools::tests::appcast_gives_the_full_download_and_never_falls_into_deltas`.
 
-#### `[ ]` EX-13 (P0) — In-memory verified admin password TTL reuse on retry
-- **Root Cause (`src/core.rs:162, 187-199`)**:
-  - `start_install` called `app.admin.lock().unwrap().0.take()`, immediately destroying the verified password before the run even completed, forcing re-entry on every retry.
-- **Planned Fix**:
-  - Hold `HeldAdmin { secret: Arc<Secret>, verified_at: Instant }` in memory with a 15-minute TTL.
-  - Reuse on retry/install/uninstall if within TTL and `admin::verify(&secret)` still passes; wipe and re-prompt cleanly if expired, invalidated by sudo failure, explicitly skipped (`adminMode == "skip"`), forgotten, or on app quit.
+#### `[x]` EX-13 (P0) — In-memory verified admin password TTL reuse on retry
+- **Root Cause (`src/core.rs`, `src/admin.rs`)**:
+  - `start_install` immediately consumed (`take()`) the verified password, forcing re-entry on every retry.
+- **Fix & Verification**:
+  - Added `SessionAdmin` holding `(Arc<Secret>, Instant)` with a 15-minute TTL, live `sudo` re-verification after 5s, and automatic invalidation on auth error, explicit skip (`adminMode == "skip"`), `admin_forget`, or `quit`.
+  - Verified by `admin::tests::session_admin_caps_wrong_attempts_and_reuses_until_expired_or_invalidated` and real-Mac `E2E-6`.
 
 ---
 
 ### Category 4: Rollback / Undo / Revoke (`thu hồi`)
 
-#### `[ ]` EX-14 (P0) — Atomic same-volume backup-before-replace & rollback on `.app` install/upgrade failure
-- **Root Cause (`src/tools.rs:553-560`)**:
-  1. Moving existing `/Applications/<App.app>` directly to `~/.Trash` failed with `ENOENT` on fresh macOS accounts where `~/.Trash` did not exist yet, and fails with `EXDEV` when `$HOME` is on a separate volume.
-  2. If `fs::rename(&staged, &dest)` or post-install `check(t)` failed, the existing app was never restored to `/Applications/<App.app>`.
-- **Planned Fix**:
-  - Stage and verify signature/Gatekeeper/arch/OS in `/Applications/.checktoli-<pid>-<seq>/staged/<App.app>`.
-  - Move any existing `/Applications/<App.app>` to `/Applications/.checktoli-<pid>-<seq>/backup/<App.app>` (guaranteed same-filesystem atomic `rename`).
-  - Rename staged app into `/Applications/<App.app>` and verify `check(t)` (including `app_cli` execution); on any failure, remove the bad destination and atomically rename `backup/<App.app>` back to `/Applications/<App.app>` (or remove the broken newly-installed `.app` if no prior copy existed).
-  - Once verified healthy, create `~/.Trash` (`0o700`) if missing and move the old backup to Trash (falling back to `remove_dir_all` if cross-device move fails).
+#### `[x]` EX-14 (P0) — Atomic same-volume backup-before-replace & rollback on `.app` install/upgrade failure
+- **Root Cause (`src/tools.rs`)**:
+  - Moving old `.app` copies directly to `~/.Trash` failed with `ENOENT` when `~/.Trash` did not exist on fresh accounts (or `EXDEV` across volumes) and had no rollback if replacement or `app_cli` verification failed.
+- **Fix & Verification**:
+  - Stages and verifies new `.app` in `<dest_dir>/.checktoli-<pid>-<seq>/staged/`, moves existing `.app` to same-volume `backup/`, atomically renames `staged` -> `dest`, runs full `check_bundle_for_tool()` (including `app_cli --version`), and atomically restores `backup` -> `dest` on any failure (or removes broken new `.app` on fresh install failure). Creates `~/.Trash` (`0700`) automatically when retiring replaced backups.
+  - Verified by `tools::tests::atomic_place_creates_missing_trash_and_rolls_back_working_app_on_bad_upgrade`.
 
-#### `[ ]` EX-15 (P0) — User-accessible Dock restore from Checktoli's saved backup plist
-- **Root Cause (`src/setup.rs:125-148`, `src/core.rs:202-230`, `app/Setup.swift:90-130`)**:
-  - Checktoli saved `~/Library/Application Support/Checktoli/Backups/dock-*.plist` before editing the Dock, but provided no UI button or core action to restore the backup or inspect whether a backup is available.
-- **Planned Fix**:
-  - Add `latest_dock_backup()` / `original_dock_backup()` discovery (backward-compatible with existing `dock-*.plist` files), validate the backup plist contains a valid `persistent-apps` array, import via `defaults import com.apple.dock`, restart `Dock`, archive consumed backups under `Backups/Restored/`, and expose backup availability + `"Restore previous Dock"` button in `DefaultsSheet`.
+#### `[x]` EX-15 (P0) — User-accessible Dock restore from Checktoli's saved backup plist
+- **Root Cause (`src/setup.rs`, `app/Setup.swift`)**:
+  - `dock-*.plist` backups were saved in `~/Library/Application Support/Checktoli/Backups` with no UI or core action to validate and restore them.
+- **Fix & Verification**:
+  - Added `has_dock_backup()`, `validate_dock_plist()` (requiring `persistent-apps` array), and `restore_dock()` (importing the original pre-Checktoli backup plist, restarting `Dock`, and archiving consumed backups into `Backups/Restored/`), wired to `"Restore previous Dock"` in `DefaultsSheet`.
+  - Verified by `setup::tests` and real-Mac `E2E-7` on `marketing03`.
 
-#### `[ ]` EX-16 (P1) — Trackpad tap-to-click prior-state snapshot and true previous-value revert
-- **Root Cause (`src/setup.rs:150-168`)**:
-  - `enable_tap_to_click()` overwrote 4 `defaults` keys without saving their prior values (or prior unset state), making true rollback impossible.
-- **Planned Fix**:
-  - Before writing trackpad defaults, snapshot all 4 keys (recording exact prior value or `None` if unset) into `Backups/trackpad-prior.json` (without overwriting an existing un-reverted snapshot).
-  - Add `revert_tap_to_click()` to restore each key's exact prior value (or `defaults delete` if previously unset) + run `activateSettings -u`, archive the consumed snapshot to `Backups/Restored/`, and expose `"Revert trackpad setting"` in `DefaultsSheet`.
+#### `[x]` EX-16 (P1) — Trackpad tap-to-click prior-state snapshot and true previous-value revert
+- **Root Cause (`src/setup.rs`)**:
+  - `enable_tap_to_click()` overwrote 4 `defaults` keys without recording prior values or prior key absence.
+- **Fix & Verification**:
+  - Added `TrackpadEntry` snapshot (`Backups/trackpad-prior.json`) saved before Checktoli's first write, and `revert_tap_to_click()` restoring exact prior values or `defaults delete` for previously unset keys + `activateSettings -u`, wired to `"Revert trackpad setting"` in `DefaultsSheet`.
+  - Verified by `setup::tests::trackpad_snapshot_roundtrips_and_restores_both_set_and_unset_keys` and `tests/exceptions.rs`.
 
-#### `[ ]` EX-17 (P0) — Delimited `# >>> checktoli >>>` / `# <<< checktoli <<<` shell profile PATH management and clean revocation
-- **Root Cause (`src/shellpath.rs:63-75`, `src/tools.rs:259-272`)**:
-  - Lines were appended bare to `~/.zprofile` / `~/.zshrc` / `~/.bash_profile` / `~/.bashrc` without markers, so Checktoli could not distinguish its own PATH additions from user-authored profile lines for safe revocation.
-- **Planned Fix**:
-  - Manage all Checktoli-added profile lines inside `# >>> checktoli >>>` ... `# <<< checktoli <<<` markers via atomic temp-file writes preserving permissions.
-  - Respect pre-existing active user/legacy lines outside markers without duplicating them.
-  - Implement `shellpath::has_managed_entries(home)` and `shellpath::revoke_all(home)` to strip only Checktoli's marker blocks while leaving 100% of user custom lines untouched, and expose `"Remove Checktoli PATH entries"` in `DefaultsSheet`.
+#### `[x]` EX-17 (P0) — Delimited `# >>> checktoli >>>` / `# <<< checktoli <<<` shell profile PATH management and clean revocation
+- **Root Cause (`src/shellpath.rs`, `src/tools.rs`)**:
+  - Bare lines appended to shell profiles could not be distinguished from user lines for safe removal.
+- **Fix & Verification**:
+  - Enclosed all Checktoli-managed PATH and `brew shellenv` additions in `# >>> checktoli >>>` ... `# <<< checktoli <<<` blocks via atomic temp-file renames preserving permissions, and implemented `shellpath::revoke_all()` wired to `"Remove Checktoli PATH entries"` in `DefaultsSheet`.
+  - Verified by `shellpath::tests` (including malformed unclosed marker safety) and real-Mac `E2E-7` on `marketing03` (custom sentinel line in `~/.zprofile` preserved byte-for-byte).
 
 ---
 
 ### Category 5: Uninstall (`gỡ cài đặt`)
 
-#### `[ ]` EX-18 (P0) — Per-tool Uninstall across all pack install types
-- **Root Cause (`src/tools.rs`, `src/core.rs`, `app/Tools.swift`)**:
-  - Checktoli had zero uninstall capability for any tool in the pack.
-- **Planned Fix**:
-  - Implement per-tool Uninstall (`uninstall_info` preflight + confirmation sheet + `uninstall` execution) covering:
-    - `.app` bundles (`Cask`, `Url`, `Sparkle`, `AppStore`, and `Script` with `app` like `cua-driver`): remove across `/Applications` and `~/Applications` (moving to `~/.Trash` when user-writable or removing via `Askpass` when root-owned), plus Caskroom cleanup if managed by `brew`, plus CLI symlinks in `~/.local/bin` pointing into the bundle.
-    - `Script` CLI tools (`agy`, `claude`, `uv`): remove binary/symlinks in managed `bin_dirs()` (plus `uvx` for `uv` and `~/.local/share/claude` binary versions for `claude` while preserving user config/data).
-    - `Brew` formulae (`node`, `ffmpeg`, `docker`): stop `colima` if uninstalling `docker`, run `brew uninstall`, and clean Checktoli's `cliPluginsExtraDirs` entry in `~/.docker/config.json`.
-    - `Npm` packages (`hyperframes`): run `npm uninstall -g <package>` (and clean broken leftover symlink if `npm` was already removed).
-    - `Homebrew` (`brew`): run official non-interactive Homebrew `uninstall.sh` with `SUDO_ASKPASS` and remove `brew shellenv` from Checktoli's managed PATH block.
-    - Clean Checktoli-managed PATH lines when no remaining tools use that directory, and clear `confirmed.json` entries for the uninstalled tool.
+#### `[x]` EX-18 (P0) — Per-tool Uninstall across all pack install types
+- **Root Cause (`src/tools.rs`, `src/core.rs`, `app/Tools.swift`, `app/Setup.swift`)**:
+  - No per-tool uninstall capability existed.
+- **Fix & Verification**:
+  - Implemented `uninstall_info` preflight, `UninstallSheet` confirmation dialog, and `Installer::run_uninstall` supporting `.app` bundles (`Cask`, `Url`, `Sparkle`, `AppStore`, hybrid `Script`), CLI symlinks (including chained symlinks), `Script` CLIs (`agy`, `claude`, `uv`+`uvx`), `Brew` formulae (`node`, `ffmpeg`, `docker` + `colima stop` + `.docker/config.json` plugin cleanup), `Npm` global packages (`hyperframes`), `Homebrew` (`uninstall.sh --non-interactive` + managed `brew shellenv` removal), unused managed PATH cleanup, and `confirmed.json` reset.
+  - Verified on `marketing03` in `E2E-3` across `shear`, `orca`, `uv`, `hyperframes`, and `libreoffice`.
 
-#### `[ ]` EX-19 (P0) — Running app detection and graceful quit before removal
+#### `[x]` EX-19 (P0) — Running app detection and graceful quit before removal
 - **Root Cause**:
-  - Uninstalling a running `.app` while its process is open leaves zombie processes, corrupts state, or loses unsaved user documents.
-- **Planned Fix**:
-  - Detect running processes inside `<App.app>/Contents/MacOS/`.
-  - Request graceful quit via `osascript -e 'tell application id "<bundle_id>" to quit'`; if AppleScript reports user cancellation (`-128`), abort immediately with a clear `"quitting was cancelled"` message.
-  - Poll for clean exit; terminate headless helper daemons (`SIGTERM`), and if a foreground GUI app still refuses to quit (e.g., open unsaved-changes dialog), abort removal safely and instruct the user to quit the app first.
+  - Removing a running `.app` risks losing unsaved user work or leaving orphan processes.
+- **Fix & Verification**:
+  - `quit_app_before_uninstall()` detects active processes under `<App.app>/Contents/MacOS/`, asks the app to quit via `osascript` (`tell application id "..." to quit`), aborts immediately if the user cancels (`-128`), sends `SIGTERM` for headless `LSUIElement` agents/helpers, and refuses to delete if a foreground app still stays open.
+  - Verified on `marketing03` in `E2E-3` (`Shear.app` launched live, detected `running: true`, cleanly quit, and uninstalled in 2.1s).
 
-#### `[ ]` EX-20 (P0) — Admin-owned `.app` / Homebrew uninstall via `Askpass`, post-uninstall verification, and external-install detection
+#### `[x]` EX-20 (P0) — Admin-owned `.app` / Homebrew uninstall via `Askpass`, post-uninstall verification, and external-install detection
 - **Root Cause**:
-  - App Store apps (`PDFgear.app`) and pkg/Homebrew directories are `root`-owned and fail standard `fs::rename`/`remove_dir_all`; externally managed CLI binaries (e.g. Docker Desktop `/usr/local/bin/docker`) cannot be removed by `brew uninstall`.
-- **Planned Fix**:
-  - Pre-check `uninstall_needs_admin(tool)` (root-owned `.app` / unwritable parent / `Install::Homebrew`) so `PasswordSheet` prompts automatically when needed, and execute privileged removal strictly on validated bundle paths via `Askpass`.
-  - Always run `check(t)` after uninstall: never report uninstalled unless `check(t).state == State::Missing`; surface clear external-management guidance when a binary is owned outside Homebrew/Checktoli paths.
+  - Root-owned `/Applications/*.app` bundles and Homebrew require `sudo`, and externally installed binaries (e.g. non-Homebrew `/usr/local/bin/docker`) cannot be removed via `brew uninstall`.
+- **Fix & Verification**:
+  - Added `uninstall_needs_admin()` to prompt `PasswordSheet` automatically when needed, validated bundle paths strictly under `/Applications` or `~/Applications` before privileged removal, surfaced explicit external-management guidance for non-Homebrew binaries, and enforced `check(tool).state == State::Missing` post-check before reporting `Uninstalled`.
 
-#### `[ ]` EX-21 (P1) — Reverse-dependency & shared-runtime confirmation warnings
+#### `[x]` EX-21 (P1) — Reverse-dependency & shared-runtime confirmation warnings
 - **Root Cause**:
-  - Uninstalling `brew` breaks `node`, `ffmpeg`, `docker` (and any other user Homebrew casks/formulae); uninstalling `node` breaks `hyperframes`.
-- **Planned Fix**:
-  - Compute installed reverse dependencies (pack tools requiring `tool.id`, plus installed Homebrew formula/cask counts for `brew`) in `uninstall_info` and display an explicit warning list in the Uninstall Confirmation dialog before the user confirms removal.
+  - Uninstalling `brew` or `node` impacts dependent installed tools without warning.
+- **Fix & Verification**:
+  - `uninstall_info` computes installed reverse dependents in the pack plus total managed Homebrew formula/cask counts (`Cellar` + `Caskroom`) and displays orange warnings in `UninstallSheet`.
+  - Verified on `marketing03` in `E2E-2` (`node` -> `["HyperFrames CLI"]`; `brew` -> `["Node.js + npm", "FFmpeg + ffprobe", "Docker + Colima"]` + `"Homebrew currently manages 40 packages on this Mac..."`).
 
 ---
 
 ### Category 6: Concurrency, State Machine, Security & Localization Edge Cases
 
-#### `[ ]` EX-22 (P0) — Unified operation guard preventing concurrent conflicting operations
-- **Root Cause (`src/core.rs:150, 208, 329`)**:
-  - `setup` (Apply / Restore Dock / Revert Trackpad / Revoke PATH) could run concurrently with `start_install` or `ready_act` (`fix_path`), racing on `~/.zprofile`, `~/.zshrc`, and `/Applications`.
-- **Planned Fix**:
-  - Gate Install, Uninstall, Settings Apply/Rollback, and `fix_path` behind a unified atomic/mutex operation state (`installer.busy` / `settings_busy`) in `core.rs`, returning a clear busy state and disabling conflicting UI actions while any mutating operation is active.
+#### `[x]` EX-22 (P0) — Unified operation guard preventing concurrent conflicting operations
+- **Root Cause (`src/core.rs`)**:
+  - Settings mutations (`setup`), `admin_password`, and `fix_path` could race against an active background install/uninstall.
+- **Fix & Verification**:
+  - Gated all mutating routes (`install`, `uninstall`, `setup` actions, `admin_password`, `ready_act` `fix_path`, and `fresh` tool re-scans) behind `installer.busy` with RAII `BusyGuard`, disabling conflicting UI buttons while `busy`.
+  - Verified by `core::tests::concurrency_guard_blocks_conflicting_operations_while_installer_is_busy` and real-Mac `E2E-5`.
 
-#### `[ ]` EX-23 (P0) — Askpass security hardening: socket path length/escaping, special characters, retry limit, and log redaction
-- **Root Cause (`src/admin.rs:37-88`, `src/core.rs:309-319`, `app/Setup.swift:133-181`)**:
-  1. Long or single-quote-containing `$TMPDIR` broke the 104-byte Unix domain socket path limit or `/bin/sh` single-quote quoting in the `askpass` script.
-  2. `admin_password` allowed unlimited wrong-password attempts, risking macOS PAM account lockout, and `"Install without these"` appeared even when 100% of requested tools required admin.
-  3. `Installer` did not scrub accidental secret occurrences from captured child logs.
-- **Planned Fix**:
-  - Use a short safe socket base directory (falling back to `/tmp` with atomic `0o700` creation if `temp_dir()` > 80 bytes), shell-escape single quotes (`'\''`), flush socket writes cleanly, and verify passwords with quotes, backslashes, `$`, spaces, leading `-`, and Unicode.
-  - Cap wrong password attempts at 3 per prompt (disabling further `sudo -S` calls on that sheet to prevent PAM lockout) and show `"Install without these"` immediately whenever non-admin tools can still be installed (hiding it when only admin tools were requested or during admin uninstall).
-  - Redact any active secret bytes from `exec` log/error strings before writing to disk or UI.
+#### `[x]` EX-23 (P0) — Askpass security hardening: socket path fallback/escaping, special characters, 3-attempt cap, and log redaction
+- **Root Cause (`src/admin.rs`, `src/tools.rs`, `app/Setup.swift`)**:
+  - Deep or single-quote `$TMPDIR` broke 104-byte Unix domain socket limits or shell quoting; unlimited wrong password attempts risked macOS PAM account lockout; child logs lacked secret redaction.
+- **Fix & Verification**:
+  - Added `/tmp` fallback when `$TMPDIR` exceeds `sun_path` budget, single-quote escaping (`'\''`), trailing paste CR/LF stripping (preserving leading/trailing spaces, quotes, `\`, `$`, backticks, and Unicode), 3-attempt cap (`MAX_WRONG_ATTEMPTS = 3`), and automatic `Secret::redact()` scrubbing across all `Installer` logs and errors.
+  - Verified by `admin::tests`, `tools::tests`, and real-Mac `E2E-6` (3 wrong attempts -> `locked: true`, 4th attempt blocked, real admin password verified after reset, zero password occurrence in `~/Library/Logs/Checktoli/install.log`).
 
-#### `[ ]` EX-24 (P0) — Preserve "usable after install" checklist & 10-language localization parity
-- **Root Cause (`src/ready.rs:180-215`, `locales/*.json`, `tests/i18n.rs`)**:
-  - `ready.rs` labeled `State::Broken` tools generically as `"Missing"` without showing `check.detail`, and every new UI button, sheet, warning, and error message must exist with exact placeholder parity and natural translations across all 10 supported languages (`en`, `vi`, `zh-Hans`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `th`).
-- **Planned Fix**:
-  - Enhance `ready.rs` to display `Broken` diagnosis while keeping all permission/login/PATH setup steps and System Settings deep links intact.
-  - Translate every new string across all 9 non-English `locales/*.json` catalogs and verify with `tests/i18n.rs` (zero missing keys, zero unused keys, zero untranslated English prose, zero unwrapped SwiftUI labels).
+#### `[x]` EX-24 (P0) — Preserve "usable after install" checklist & 10-language localization parity
+- **Root Cause (`src/ready.rs`, `locales/*.json`, `tests/i18n.rs`)**:
+  - `State::Broken` tools needed clear failure details inside `ToolSetupSheet`, and all 58 new UI/error strings required complete translations across all 10 languages.
+- **Fix & Verification**:
+  - Updated `ready.rs` to show `Broken install: {0}` with a 1-click `Retry` action while preserving every System Settings deep link and numbered permission guide.
+  - Updated all 9 non-English `locales/*.json` catalogs (`vi`, `zh-Hans`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `th`) to 731 keys each; verified by all 6 tests in `tests/i18n.rs` and live 10-language switching in `E2E-1` on `marketing03`.
+
+---
+
+## Real-Machine E2E Verification Summary (`marketing03`)
+
+- **Machine**: `marketing03-macmini.local` (`Mac mini`, `arm64`, macOS `26.7.5` Build `25G450`)
+- **Scenarios Executed & Passed**:
+  - `E2E-1`: 23-tool inspection and live rendering parity across all 10 languages (`en`, `vi`, `zh-Hans`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `th`) with zero raw token leaks.
+  - `E2E-2`: Reverse-dependency warnings verified for `node` (`HyperFrames CLI`) and `brew` (`Node.js + npm`, `FFmpeg + ffprobe`, `Docker + Colima`, plus 40 managed Homebrew packages warning).
+  - `E2E-3`: Live running `Shear.app` detected (`running: true`), gracefully quit, and uninstalled; `orca` (`.app` + `~/.local/bin/orca`), `uv` (`uv` + `uvx`), `hyperframes` (`npm -g`), and `libreoffice` (`Cask`) cleanly uninstalled and verified `missing`.
+  - `E2E-4`: Simulated mid-install network drop (`127.0.0.1:1`) reported actionable `"Downloading failed: network error (...)"`, kept state `missing` (zero false Ready), and left zero partial temp files.
+  - `E2E-5`: Multi-tool batch `[shear, libreoffice, uv]` stopped mid-download in `1.56s`; concurrency guard blocked concurrent `setup` and `admin_password` calls; completed `shear` stayed `installed`/`done`, interrupted `libreoffice` and queued `uv` became `cancelled`/`missing`, with zero leaked DMG mounts or `/Applications/.checktoli-*` folders.
+  - `E2E-6`: 3-attempt wrong-password lockout (`locked: true` on attempt 3, blocking attempt 4), real admin password verification after reset with zero password leakage in `install.log`, full retry recovery of `[lark, libreoffice, orca, uv, hyperframes]` (including `LarkSuite.app` `147.0.7727.149` succeeding via HTTPS/1.1 recovery), and idempotent re-run skipping all installed tools.
+  - `E2E-7`: Dock `apply` -> `restore_dock` -> `apply` verified with `Backups/Restored/` archival; `# >>> checktoli >>>` shell PATH revocation verified in `~/.zprofile` preserving custom user lines byte-for-byte; all 12 CLI commands verified reachable in a fresh `/bin/zsh -l -i` login shell.
+  - `E2E-8`: Universal `/Applications/Checktoli.app` verified with `codesign --verify --strict`, launched live to render the SwiftUI Tools window snapshot, and terminated cleanly via `SIGTERM` with zero leftover `kt-ask-*` or `checktoli-install-*` directories.
+- **Hardware Limitation Note**: `marketing03` is a desktop Mac mini without a built-in MacBook trackpad, so physical laptop trackpad hardware tap-to-click actuation was not tested on physical MacBook hardware; trackpad preference snapshot (`trackpad-prior.json`), `defaults write`/`delete` command generation, and corrupt-backup rejection were verified via automated unit and integration tests.

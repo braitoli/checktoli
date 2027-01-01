@@ -912,11 +912,12 @@ fn classify_exec_failure(what: &str, status: std::process::ExitStatus, full: &st
         return ExecErr::Failed(tr!("{0} failed: another Homebrew process is running; wait for it to finish and retry", what));
     }
     let code = status.code().unwrap_or(-1);
-    if matches!(code, 6 | 7 | 28 | 35 | 56 | 60)
+    if matches!(code, 6 | 7 | 16 | 18 | 28 | 35 | 56 | 60 | 92)
         || lower.contains("could not resolve host")
         || lower.contains("failed to connect")
         || lower.contains("operation timed out")
         || lower.contains("connection reset by peer")
+        || lower.contains("http/2 stream")
     {
         return ExecErr::Failed(tr!("{0} failed: network error ({1})", what, tail));
     }
@@ -1108,17 +1109,41 @@ impl Installer {
         if !url.starts_with("https://") {
             return Err(ExecErr::Failed(tr!("the download address is not HTTPS: {0}", url)));
         }
-        let mut c = Command::new("/usr/bin/curl");
-        c.args([
-            "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-            "--retry", "2", "--retry-connrefused",
-            "--connect-timeout", "20",
-            "--speed-limit", "1024", "--speed-time", "30",
-            "-o",
-        ]).arg(to).arg(url);
-        if let Err(e) = self.exec(id, &i18n::t("Downloading"), c, work, 3600, Some(to)) {
+        let run_curl = |http11: bool| -> Result<(), ExecErr> {
             let _ = fs::remove_file(to);
-            return Err(e);
+            let mut c = Command::new("/usr/bin/curl");
+            if http11 {
+                c.arg("--http1.1");
+            }
+            c.args([
+                "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                "--retry", "2", "--retry-connrefused",
+                "--connect-timeout", "20",
+                "--speed-limit", "1024", "--speed-time", "30",
+                "-o",
+            ]).arg(to).arg(url);
+            self.exec(id, &i18n::t("Downloading"), c, work, 3600, Some(to))
+        };
+        if let Err(first_err) = run_curl(false) {
+            let _ = fs::remove_file(to);
+            if matches!(first_err, ExecErr::Cancelled) || self.cancel.load(Relaxed) {
+                return Err(ExecErr::Cancelled);
+            }
+            // Some CDNs (e.g. Lark) drop large HTTP/2 streams mid-transfer (`curl: (92)` / `(16)` / `(18)` / `(56)`).
+            let raw_log = fs::read_to_string(work.join("log.txt")).unwrap_or_default().to_ascii_lowercase();
+            let http2_or_partial = raw_log.contains("http/2")
+                || raw_log.contains("curl: (92)")
+                || raw_log.contains("curl: (16)")
+                || raw_log.contains("curl: (18)")
+                || raw_log.contains("curl: (56)");
+            if !http2_or_partial {
+                return Err(first_err);
+            }
+            self.note(&format!("{id}: retrying download over HTTPS/1.1 after stream interruption"));
+            if let Err(second_err) = run_curl(true) {
+                let _ = fs::remove_file(to);
+                return Err(second_err);
+            }
         }
         if fs::metadata(to).map(|m| m.len()).unwrap_or(0) == 0 {
             let _ = fs::remove_file(to);
