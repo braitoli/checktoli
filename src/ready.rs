@@ -30,6 +30,18 @@ pub fn set_confirmed(file: &Path, id: &str, key: &str, on: bool) {
     let _ = std::fs::write(file, serde_json::to_vec_pretty(&set).unwrap_or_default());
 }
 
+/// Clears saved manual confirmations for `id` when that tool is uninstalled.
+pub fn clear_confirmed_for_tool(file: &Path, id: &str) {
+    let prefix = format!("{id}:");
+    let mut set = confirmed(file);
+    let before = set.len();
+    set.retain(|entry| !entry.starts_with(&prefix));
+    if set.len() != before {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, serde_json::to_vec_pretty(&set).unwrap_or_default());
+    }
+}
+
 /// The System Settings page for each permission.
 pub fn settings_url(what: &str) -> Option<&'static str> {
     Some(match what {
@@ -180,12 +192,14 @@ pub fn left(tool: &Tool, check: &Check, file: &Path) -> usize {
 fn items(tool: &Tool, check: &Check, file: &Path) -> Vec<Item> {
     let app = tools::installed_app(tool);
     let installed = check.state == State::Installed;
+    let broken = check.state == State::Broken;
+    let install_label = if broken { t("Retry") } else { t("Install") };
     let mut items = vec![Item {
         key: "installed".into(),
-        title: t("Installed"),
+        title: if broken { tr!("Broken install: {0}", check.detail) } else { t("Installed") },
         status: if installed { "ok" } else { "missing" },
-        steps: vec![tr!("Press \"{0}\".", t("Install"))],
-        actions: vec![action("install", t("Install"))],
+        steps: vec![tr!("Press \"{0}\".", install_label.clone())],
+        actions: vec![action("install", install_label)],
     }];
     if installed {
         if let Some(command) = tools::command_of(tool) {
@@ -305,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn every_permission_has_a_page_and_confirmations_can_be_undone() {
+    fn every_permission_has_a_page_and_confirmations_can_be_undone_and_cleared() {
         for tool in tools::packs().into_iter().flat_map(|p| p.tools) {
             for need in &tool.needs {
                 assert!(["login", "running", "colima"].contains(&need.as_str()) || settings_url(need).is_some(), "{}: {need}", tool.id);
@@ -313,8 +327,11 @@ mod tests {
         }
         let file = std::env::temp_dir().join(format!("kt-said-{}.json", std::process::id()));
         set_confirmed(&file, "a", "login", true);
+        set_confirmed(&file, "a", "camera", true);
         set_confirmed(&file, "b", "camera", true);
         set_confirmed(&file, "a", "login", false);
+        assert_eq!(confirmed(&file).into_iter().collect::<Vec<_>>(), ["a:camera", "b:camera"]);
+        clear_confirmed_for_tool(&file, "a");
         assert_eq!(confirmed(&file).into_iter().collect::<Vec<_>>(), ["b:camera"]);
         std::fs::remove_file(file).unwrap();
     }
