@@ -91,14 +91,9 @@ fn cancel_marks_unstarted_tools_cancelled_and_retry_recovers_idempotently() {
         Install::Script { url: "https://example.com/b.sh".into(), args: vec![] },
     );
     installer.run(&[t1, t2], 15, None, &|_, _| {});
-    {
-        let steps = installer.steps.lock().unwrap();
-        assert_eq!(steps["first"].phase, "cancelled");
-        assert_eq!(steps["second"].phase, "cancelled");
-    }
-
-    // Emergency cleanup runs safely at any time with zero panics.
-    tools::emergency_cleanup();
+    let steps = installer.steps.lock().unwrap();
+    assert_eq!(steps["first"].phase, "cancelled");
+    assert_eq!(steps["second"].phase, "cancelled");
 }
 
 #[test]
@@ -113,25 +108,34 @@ fn shell_profile_markers_survive_repeated_retries_and_revoke_preserves_custom_li
 
     let zprofile = home.join(".zprofile");
     let zshrc = home.join(".zshrc");
+    let bash_profile = home.join(".bash_profile");
+    let bashrc = home.join(".bashrc");
     fs::write(&zprofile, "# User header\nexport CUSTOM_VAR=\"keep-me\"\n").unwrap();
     fs::write(&zshrc, "alias ll='ls -la'\n").unwrap();
+    fs::write(&bash_profile, "# Bash user header\nexport BASH_VAR=\"keep-bash\"\n").unwrap();
+    fs::write(&bashrc, "alias la='ls -a'\n").unwrap();
 
-    // Retry PATH registration 5 times in a row: strictly idempotent.
+    // Retry PATH registration 5 times in a row: strictly idempotent under both zsh and bash login shells.
     for _ in 0..5 {
         assert!(shellpath::ensure(&home, "kt-retry-tool", &bin).unwrap());
     }
     assert!(shellpath::has_managed_entries(&home));
-    let content = fs::read_to_string(&zprofile).unwrap() + &fs::read_to_string(&zshrc).unwrap();
+    let content: String = shellpath::candidate_profiles(&home)
+        .iter()
+        .map(|f| fs::read_to_string(f).unwrap_or_default())
+        .collect();
     assert_eq!(content.matches("export PATH=\"$HOME/.local/bin:$PATH\"").count(), 1);
     assert_eq!(content.matches(shellpath::START_MARK).count(), 1);
     assert_eq!(content.matches(shellpath::END_MARK).count(), 1);
 
-    // Revoking removes ONLY Checktoli's block, preserving user header, exports, and aliases byte-for-byte.
+    // Revoking removes ONLY Checktoli's block, preserving user headers, exports, and aliases byte-for-byte.
     let touched = shellpath::revoke_all(&home).unwrap();
     assert_eq!(touched.len(), 1);
     assert!(!shellpath::has_managed_entries(&home));
     assert_eq!(fs::read_to_string(&zprofile).unwrap(), "# User header\nexport CUSTOM_VAR=\"keep-me\"\n");
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), "alias ll='ls -la'\n");
+    assert_eq!(fs::read_to_string(&bash_profile).unwrap(), "# Bash user header\nexport BASH_VAR=\"keep-bash\"\n");
+    assert_eq!(fs::read_to_string(&bashrc).unwrap(), "alias la='ls -a'\n");
     assert!(!shellpath::reachable(&home, &["kt-retry-tool"]).contains("kt-retry-tool"));
 
     fs::remove_dir_all(home).unwrap();
@@ -231,7 +235,7 @@ fn askpass_socket_cleanup_dead_pid_sweep_and_core_concurrency_guards_hold() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{pw}\n"));
     let dir = ask.dir().to_path_buf();
     assert!(dir.exists());
-    admin::cleanup_all();
+    tools::emergency_cleanup();
     assert!(!dir.exists());
     drop(ask);
 
